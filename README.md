@@ -19,7 +19,11 @@ hand (skin-colored sphere); when the hand lunges, the safety shield slows and ba
   · 2-camera 3D triangulation  ✅     · scripted handover baseline ✅
   · tool detection             ⏳     · RL policy (MuJoCo + Gymnasium) ⏳
         │                            · SAFETY SHIELD (never learned) ✅
-        └────────── SimArm (MuJoCo) ✅  |  RealArm (serial) ✅ untested on hardware
+        │                            · motion limiter, robot states, fault monitor (C++) ✅
+        │
+  ControlCore: faults → state → task → smooth (v/a/j limits) → shield verifies → command      ✅
+        │
+  SimArm (MuJoCo) ✅  |  Esp32Arm → USB → ESP32 firmware → ST3215 bus  ✅ software, untested on hardware
 ```
 
 ## Quick start (macOS)
@@ -29,9 +33,9 @@ cd ~/robot_assistant
 source .venv/bin/activate          # Python 3.11 environment, already set up
 
 pip install -e ".[dev]" --no-build-isolation   # (re)builds the C++ core into robot_assistant._core
-python -m pytest                   # 62 tests (unit tests on a placeholder arm + real-arm CAD tests)
+python -m pytest                   # 95 tests (unit, CAD-arm sim, real-hardware path vs a fake board)
 
-cmake --preset debug && cmake --build --preset debug && ctest --preset debug   # 21 C++ tests
+cmake --preset debug && cmake --build --preset debug && ctest --preset debug   # 85 C++ tests
 cmake --preset asan  && cmake --build --preset asan  && ctest --preset asan    # same, under ASan + UBSan
 cmake --preset release && cmake --build --preset release && ./build/release/cpp/rac_bench
 
@@ -42,6 +46,10 @@ python scripts/record_sims.py              # record every important scenario to 
 python -m mujoco.viewer --mjcf=assets/arm/arm.xml   # the raw CAD model with a slider per servo
 
 python scripts/import_arm_model.py --write # after re-exporting the CAD: update robot.yaml from it
+
+python scripts/run_arm.py                  # control core + sim arm + simulated hand (keys: e s h r x d a q)
+python scripts/run_arm.py --arm fake       # the real-hardware code path against a simulated board
+python scripts/run_arm.py --arm real --hand camera   # the real arm following your hand (see bring-up below)
 
 python scripts/list_cameras.py             # find your iPhone's camera index
 python scripts/hand_tracking_demo.py       # live hand tracking (q to quit)
@@ -63,15 +71,17 @@ streaming app and pass its URL: `--camera http://<phone-ip>:<port>/video`.
 |---|---|
 | `config/robot.yaml` | **Single source of truth** for arm geometry, limits, safety settings. Joint geometry is generated from the CAD model; tests fail if they drift apart. |
 | `assets/arm/` | The arm's MuJoCo model exported from our SolidWorks assembly (meshes + inertias). Read-only input. |
-| `cpp/` | **C++20 robotics core** (`rac`): FK, Jacobian, damped-least-squares IK with singularity reporting. Eigen, allocation-free, GoogleTest, sanitizers, benchmark. Exposed to Python as `robot_assistant._core` via pybind11. |
+| `cpp/` | **C++20 robotics core** (`rac`): FK, Jacobian, DLS IK, robot state machine, fault monitor, jerk-limited motion limiter (allocation-free, proven by a test), plus the only I/O code: serial port, board link, fake board. GoogleTest, ASan/UBSan/TSan, benchmark. Exposed to Python as `robot_assistant._core` via pybind11. |
+| `protocol/` | **Laptop ↔ board protocol and the firmware's rules**, compiled into both the ESP32 firmware and the laptop. See [docs/protocol.md](docs/protocol.md). |
+| `robot_assistant/control/` | `ControlCore`: one control tick shared by sim, hardware and replay. |
 | `robot_assistant/kinematics/` | Thin Python wrappers over the C++ core (unchanged API). |
-| `docs/` | [Audit](docs/audit.md), [architecture and staged migration plan](docs/architecture.md), [hardware notes](docs/hardware.md). |
+| `docs/` | [Audit](docs/audit.md), [architecture and staged plan](docs/architecture.md), [hardware](docs/hardware.md), [protocol](docs/protocol.md), [perception](docs/perception.md). |
 | `robot_assistant/sim/` | `cad_model.py` loads the CAD arm, adds our tool point, markers and servo settings, and derives the kinematics from it. `mjcf.py` generates a simple model for configs without CAD (the unit-test arm). |
-| `robot_assistant/hardware/` | `ArmInterface` with `SimArm` (MuJoCo) and `RealArm` (serial). Controllers can't tell them apart. |
+| `robot_assistant/hardware/` | `ArmInterface` with `SimArm` (MuJoCo) and `Esp32Arm` (the real arm via the ESP32), plus the firmware settings generated from robot.yaml. Controllers can't tell them apart. (`RealArm` is the legacy PWM driver.) |
 | `robot_assistant/safety/shield.py` | Safety shield: joint limits, workspace, stop zone, distance-based closing-speed limit, blind-mode crawl. |
 | `robot_assistant/skills/handover.py` | Scripted handover baseline + joint reference tracker with fault detection. |
-| `robot_assistant/perception/` | Threaded camera (newest frame only), hand tracking + open/closed palm, One Euro smoothing, stereo triangulation. |
-| `firmware/` | `st3215_bringup` (read-only ESP32 + ST3215 bus scan, compiles) and the legacy PCA9685 firmware (do not flash). See [firmware/README.md](firmware/README.md). |
+| `robot_assistant/perception/` | Threaded camera, hand tracking + open/closed palm, palm position in the robot frame from one calibrated camera, One Euro smoothing, stereo triangulation. |
+| `firmware/` | `arm_firmware` (the arm), `st3215_set_id`, `st3215_bringup`; legacy PCA9685 firmware (do not flash). See [firmware/README.md](firmware/README.md). |
 | `scripts/` | Demos and tools. |
 | `tests/` | Unit + end-to-end simulation tests. |
 
@@ -104,17 +114,26 @@ The controller takes about 0.08 ms per tick (budget 20 ms at 50 Hz), and hand tr
    also flags a fault if the arm falls more than 10° behind, for example when it's blocked.
 4. **RL will never bypass the shield.** `tests/test_handover_sim.py` includes a deliberately
    reckless controller (a stand-in for a badly trained policy) and checks that the shield stops it.
+5. **The firmware's rules are plain C++ tested on the laptop.** The ESP32 sketch only moves bytes; the watchdog,
+   limit clamping, duplicate-command rejection and "enable never jumps" rule live in `protocol/src/rac_board.cpp`.
+   The same code powers the fake board, so a dry run without hardware exercises the real rules.
+6. **The soft stop holds; it does not cut torque.** A test caught the first version mapping the soft-stop button to
+   the e-stop state, which switches torque off. The ST3215 has no brake, so that would have dropped the arm. Only the
+   hardware e-stop cuts power, and the soft stop is now a fault that holds position.
+7. **Soft real-time, measured.** The laptop isn't a real-time OS. The runner reports compute p99 and how late each tick
+   started. If the laptop stalls anyway, the board's watchdog holds the arm within 200 ms.
 
-## Before running on the real arm
+## Bring-up on the real arm
+Step by step in [firmware/README.md](firmware/README.md#first-hardware-contact): power through a fuse → servo IDs →
+flash `arm_firmware` → `scripts/calibrate_servos.py` → re-flash → `--check` after a power cycle → `run_arm.py --arm real`
+(enable and hold first, motion later). Camera setup: [docs/perception.md](docs/perception.md).
 
-- [ ] Check the built arm matches the CAD (same parts, no modifications); weigh the parts.
-- [ ] Give every servo its own bus ID (they all ship as ID 1).
-- [ ] Calibrate each servo's zero and direction against the CAD's straight-up pose (Stage 5 tooling).
-- [ ] Use a separate servo power supply, and keep a hand on the power switch for the first runs.
-- [ ] Set `serial.port` (`ls /dev/tty.usb*`).
+- [ ] Check the built arm matches the CAD; weigh the parts.
+- [ ] 3S LiPo through a fuse; e-stop in the servo supply; arm resting in a safe pose.
+- [ ] Rehearse first with `run_arm.py --arm fake`, which runs the same software against a simulated board.
 
 ## Next steps
-
-See the staged plan in [docs/architecture.md](docs/architecture.md). Stage 1 (C++ foundation and
-kinematics) is done. Stage 2 is joint state, the robot state machine, fault monitors, and a
-jerk-limited trajectory limiter in C++. Reinforcement learning comes after Stages 2–6.
+See [docs/architecture.md](docs/architecture.md). Done: Stage 1 (C++ kinematics), Stage 1b (real arm from CAD),
+Stage 2 (states, faults, motion limiter), Stage 5 software (protocol, firmware, driver, calibration). Next: run it on
+the hardware (Stage 5 HIL), then Stage 3 (shield v2 in C++, so the whole control tick moves to C++). Reinforcement
+learning comes after Stages 2–6.

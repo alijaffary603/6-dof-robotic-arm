@@ -102,21 +102,29 @@ fixture (`tests/fixtures/placeholder_arm.yaml`), because those tests check logic
 | Handover, shield and reckless-policy tests pass on the real arm | ✅ |
 | All earlier tests still pass | ✅ 62 Python, 21 C++ |
 
-### Stage 2: joint state, state machine, fault monitors, trajectory limiter (C++)
-- `JointMeasurement {q, qd, effort, temperature, stamp, valid}` kept separate from
-  `JointCommand {q_ref, qd_ref}`. `ReferenceTracker` moves here.
-- Explicit `RobotState`: Disabled → Enabling → Ready ⇄ Active → Holding → Fault / EStop, with
-  allowed transitions only and a recovery procedure (operator acknowledge + re-enable).
-- `FaultMonitor` checks: tracking error; stale measurement; command timeout; non-finite or
-  implausible readings (jump detection); servo-reported over-temperature, over-current and under-voltage.
-- Online, time-synchronized per-joint velocity / acceleration / jerk limiter. Ruckig (MIT) is the
-  industry reference; ours stays simple and fully tested, with Ruckig as an optional benchmark.
-- IK singularity handling: adaptive damping driven by `min_singular_value`.
+### Stage 2: robot states, fault monitors, motion limiter (C++) ✅ done
+- `rac::StateMachine`: Disabled → Enabling → Ready ⇄ Active ⇄ Holding, plus Fault and EStop, with only the allowed
+  transitions. Only Active moves the arm. Disable is refused while Active (no brake: the arm would drop). Faults
+  latch until an operator acknowledges with the cause gone. The e-stop needs release + acknowledge + re-enable.
+- `rac::FaultMonitor`: stale, NaN/inf, missing servo (single dropped replies tolerated), impossible jumps,
+  out-of-range, tracking (blocked arm), temperature, current, under/over-voltage, servo status flags. Board-side
+  holds (watchdog, soft stop) arrive as extra bits from the driver.
+- `rac::MotionLimiter`: per-joint velocity/acceleration/jerk limits. Each tick takes the largest acceleration from
+  which a simulated hardest-allowed stop still ends at or before the target, so it never overshoots. Simulating the
+  stop with the same discrete steps makes the check exact for this loop. Two simpler designs failed their tests
+  first: continuous-time braking formulas overshot by 0.11 rad and broke the jerk limit by 12–25%.
+- `robot_assistant.control.ControlCore` (Python for now): faults → state → task proposal → limiter → shield verifies
+  the final command. No I/O, no clock. It becomes `rac::ControlCore` once Stage 3 ports the shield.
 
-**Acceptance:** a unit test for every state transition and every fault; fault-injection tests
-(NaN, jump, stale, missing servo, delayed command); randomized property tests showing the limiter
-never exceeds its velocity/acceleration/jerk limits; a test proving `update()` never allocates
-(malloc-counting hook); all handover simulation tests still pass.
+| Acceptance criterion | Result |
+|---|---|
+| A test for every (state, event) pair and every fault kind | ✅ full transition table; each fault injected |
+| Fault injection end to end (NaN, stale, blocked, low battery, e-stop, missing servo, silent board, watchdog) | ✅ sim (`test_control_core.py`) and the real-hardware path against the fake board (`test_esp32_arm.py`) |
+| Randomized property test: limiter never exceeds v/a/j limits | ✅ 200 runs of random targets, checked on the commanded positions' finite differences |
+| No overshoot; comes to rest without chatter | ✅ overshoot < 1e-3 rad; lands within 2·J·dt³ (0.001 rad, below one encoder step) |
+| Control-loop code never allocates | ✅ `test_no_alloc.cpp` counts `operator new` over 100 ticks of faults, states, FK, Jacobian, IK and limiter: 0 |
+| Earlier tests still pass | ✅ |
+| *Not done:* adaptive IK damping from `min_singular_value` | moved to Stage 3 |
 
 ### Stage 3: safety shield v2 (C++)
 - Geometry: capsules for links, gripper and **held object** (from config). The person is a set of
@@ -143,18 +151,32 @@ Holding" test. No compliance claims.
 **Acceptance:** same seed → bit-identical metrics on repeat runs; every physical parameter
 labeled; a documented calibration procedure (servo step-response test once hardware arrives).
 
-### Stage 5: hardware path (ESP32 firmware + protocol + C++ client)
-- Binary protocol: COBS framing, CRC-16, sequence numbers, timestamps and a version field,
-  documented in `docs/protocol.md`.
-- Firmware: ST3215 sync-write/sync-read; limits generated from `robot.yaml` (one source of truth);
-  watchdog → hold; e-stop input; telemetry (temperature, current, voltage, bus errors).
-- C++ `Esp32Hardware` client. Hardware-in-the-loop test suite.
+### Stage 5: hardware path (ESP32 firmware + protocol + client) ✅ software done, ⏳ not yet run on hardware
+- Protocol ([docs/protocol.md](protocol.md)): COBS, CRC-16, sequence numbers, version field. One implementation shared
+  by the firmware and the laptop.
+- The firmware's rules as portable C++ (`racp::BoardLogic`), unit-tested on the laptop. `firmware/arm_firmware` is a
+  thin shell around it: sync-read 15 registers per servo every 10 ms, sync-write goals, telemetry at 50 Hz.
+- Limits and calibration generated from robot.yaml (`scripts/gen_firmware_config.py`). The laptop refuses a board
+  whose config hash differs.
+- C++ `SerialPort` + `BoardLink`; Python `Esp32Arm`; `FakeBoard` (the same BoardLogic plus simulated servos behind a
+  pseudo-terminal) so the whole real-hardware path runs on a laptop.
+- Calibration: `scripts/calibrate_servos.py` (the servo's own offset calibration at the zero pose, plus direction
+  tests, plus gripper open/closed).
 
-**Acceptance:** protocol parser fuzz-tested on the host (corrupted, truncated and duplicated
-frames); firmware compiles in CI; HIL tests for ping, read, closed-loop move, watchdog trip and
-e-stop; bus cycle time and USB latency measured and recorded.
+| Acceptance criterion | Result |
+|---|---|
+| Parser fuzzed with corrupted, truncated, duplicated and overlong frames | ✅ plus 3,000 bursts of random noise: every real frame recovered, no false frames |
+| Firmware compiles (pinned core and libraries) | ✅ 294,673 bytes, 0 warnings in our code (GCC `-Wall`). CI pending the `workflow` token scope. |
+| Firmware rules tested | ✅ watchdog, clamping, duplicates, enable-without-jump, uncalibrated refusal, soft stop, missing servo, voltage, heat |
+| Laptop ↔ board end to end | ✅ against the fake board, including under TSan |
+| HIL: ping, read, closed-loop move, watchdog trip, e-stop on the real arm | ⏳ needs the hardware |
+| Bus cycle time and USB latency measured | ⏳ needs the hardware (telemetry reports `loop_us_max`) |
 
-### Stage 6: fixed-rate runtime + three baselines + evaluation
+### Stage 6: fixed-rate runtime + three baselines + evaluation (started)
+*Done so far:* `scripts/run_arm.py` runs ControlCore at 50 Hz on the sim arm, the fake board or the real arm, with the
+synthetic or the live camera hand. It reports compute p99 and tick lateness on exit (on the fake board: compute mean
+0.95 ms, p99 1.4 ms; tick lateness p99 1.1 ms). The loop is still Python; the C++ runtime thread follows Stage 3.
+
 - Runtime thread at 100 Hz, with deadline/jitter statistics (mean, p95, p99, max) and ThreadSanitizer.
 - Controllers behind one interface: (1) reactive IK tracking, (2) predictive tracking with hand
   prediction and trajectory smoothing, (3) RL, preferably **residual** (learned corrections on
