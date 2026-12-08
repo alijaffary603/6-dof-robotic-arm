@@ -28,6 +28,44 @@ class ServoConfig:
 
 
 @dataclass(frozen=True)
+class BusServoConfig:
+    """One ST3215 on the serial bus. Raw positions are encoder ticks, 0..4095 per turn."""
+
+    id: int
+    zero_raw: int | None = None  # raw reading with the joint at 0 (the CAD pose); None until calibrated
+    direction: int | None = None  # +1 if raw increases as the joint angle increases, else -1
+
+    TICKS_PER_REV = 4096
+
+    @property
+    def calibrated(self) -> bool:
+        return self.zero_raw is not None and self.direction is not None
+
+    def to_rad(self, raw: float) -> float:
+        return float(self.direction * (raw - self.zero_raw) * 2.0 * np.pi / self.TICKS_PER_REV)
+
+    def to_raw(self, q: float) -> int:
+        return int(round(self.zero_raw + self.direction * q * self.TICKS_PER_REV / (2.0 * np.pi)))
+
+
+@dataclass(frozen=True)
+class GripperServoConfig:
+    id: int
+    open_raw: int | None = None
+    closed_raw: int | None = None
+
+    @property
+    def calibrated(self) -> bool:
+        return self.open_raw is not None and self.closed_raw is not None
+
+    def to_raw(self, opening: float) -> int:
+        return int(round(self.closed_raw + float(np.clip(opening, 0.0, 1.0)) * (self.open_raw - self.closed_raw)))
+
+    def to_opening(self, raw: float) -> float:
+        return float((raw - self.closed_raw) / (self.open_raw - self.closed_raw))
+
+
+@dataclass(frozen=True)
 class JointConfig:
     name: str
     origin: tuple[float, float, float]
@@ -74,6 +112,30 @@ class SafetyConfig:
 
 
 @dataclass(frozen=True)
+class MotionConfig:
+    """Limits for the motion limiter (smooth references), per joint."""
+
+    max_acceleration_dps2: float = 360.0
+    max_jerk_dps3: float = 3600.0
+
+
+@dataclass(frozen=True)
+class FaultConfig:
+    """Thresholds for the fault monitor. Defaults are starting points to check on the real arm."""
+
+    stale_after: float = 0.1  # s without a new measurement
+    missing_cycles: int = 3  # consecutive unanswered reads before a servo counts as missing
+    max_plausible_speed_dps: float = 600.0  # faster than this between readings is a glitch
+    range_margin_deg: float = 10.0  # beyond a joint limit before a reading is implausible
+    max_tracking_error_deg: float = 10.0
+    max_temperature_c: float = 65.0
+    max_current_a: float = 2.0
+    min_voltage: float = 10.5  # 3.5 V per cell on the 3S LiPo
+    max_voltage: float = 12.9
+    servo_status_mask: int = 0xFF  # which ST3215 status bits count as errors (verify on hardware)
+
+
+@dataclass(frozen=True)
 class SerialConfig:
     port: str | None
     baud: int
@@ -98,6 +160,10 @@ class RobotConfig:
     serial: SerialConfig
     cameras: dict[str, CameraConfig]
     cad: CadConfig | None = None  # None: simulate the simple model generated from this file
+    motion: MotionConfig = MotionConfig()
+    faults: FaultConfig = FaultConfig()
+    servos: dict[str, BusServoConfig] | None = None  # bus servos by joint name (None: not set up)
+    gripper_servo: GripperServoConfig | None = None
 
     @property
     def joint_names(self) -> list[str]:
@@ -192,7 +258,51 @@ def _parse(raw: dict) -> RobotConfig:
         cad=CadConfig(file=str(raw["cad"]["file"]), mount_yaw_deg=float(raw["cad"]["mount_yaw"]))
         if raw.get("cad")
         else None,
+        motion=MotionConfig(**{k: float(v) for k, v in _renamed(raw.get("motion"), MOTION_KEYS).items()}),
+        faults=_faults(raw.get("faults")),
+        servos=_bus_servos(raw.get("servos"), [j.name for j in joints]),
+        gripper_servo=_gripper_servo(raw.get("servos")),
     )
+
+
+MOTION_KEYS = {"max_acceleration": "max_acceleration_dps2", "max_jerk": "max_jerk_dps3"}
+FAULT_KEYS = {"max_plausible_speed": "max_plausible_speed_dps", "range_margin": "range_margin_deg",
+              "max_tracking_error": "max_tracking_error_deg"}
+
+
+def _renamed(section: dict | None, names: dict[str, str]) -> dict:
+    """YAML keys -> dataclass field names (the YAML leaves units out; the code spells them out)."""
+    if not section:
+        return {}
+    return {names.get(k, k): v for k, v in section.items()}
+
+
+def _faults(section: dict | None) -> FaultConfig:
+    integers = {"missing_cycles", "servo_status_mask"}
+    return FaultConfig(**{k: int(v) if k in integers else float(v)
+                          for k, v in _renamed(section, FAULT_KEYS).items()})
+
+
+def _optional_int(v) -> int | None:
+    return None if v is None else int(v)
+
+
+def _bus_servos(section: dict | None, joint_names: list[str]) -> dict[str, BusServoConfig] | None:
+    if not section:
+        return None
+    return {
+        name: BusServoConfig(id=int(section[name]["id"]), zero_raw=_optional_int(section[name].get("zero")),
+                             direction=_optional_int(section[name].get("direction")))
+        for name in joint_names
+    }
+
+
+def _gripper_servo(section: dict | None) -> GripperServoConfig | None:
+    if not section or "gripper" not in section:
+        return None
+    g = section["gripper"]
+    return GripperServoConfig(id=int(g["id"]), open_raw=_optional_int(g.get("open")),
+                              closed_raw=_optional_int(g.get("closed")))
 
 
 def _servo(s) -> ServoConfig | None:
@@ -235,5 +345,19 @@ def _validate(cfg: RobotConfig, path: Path) -> None:
         problems.append(f"cad.file not found: {cfg.cad.file}")
     if cfg.cad is not None and cfg.gripper.joint is None:
         problems.append("gripper.joint is required with a CAD model")
+    m = cfg.motion
+    if m.max_acceleration_dps2 <= 0 or m.max_jerk_dps3 <= 0:
+        problems.append("motion: max_acceleration and max_jerk must be positive")
+    if cfg.servos is not None:
+        ids = [s.id for s in cfg.servos.values()] + ([cfg.gripper_servo.id] if cfg.gripper_servo else [])
+        if len(set(ids)) != len(ids):
+            problems.append(f"servos: IDs must be unique, got {ids}")
+        if any(not 0 <= i <= 253 for i in ids):
+            problems.append("servos: IDs must be 0..253")
+        for name, sv in cfg.servos.items():
+            if sv.direction not in (None, -1, 1):
+                problems.append(f"servos.{name}: direction must be 1, -1 or null")
+            if sv.zero_raw is not None and not 0 <= sv.zero_raw < BusServoConfig.TICKS_PER_REV:
+                problems.append(f"servos.{name}: zero must be 0..4095")
     if problems:
         raise ValueError(f"{path}: invalid config:\n  - " + "\n  - ".join(problems))

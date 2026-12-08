@@ -32,6 +32,18 @@ class ArmInterface(ABC):
     def advance(self, dt: float) -> None:
         """Let dt seconds pass: SimArm simulates physics, RealArm waits in real time."""
 
+    def measure(self, now: float):
+        """Full reading for the control core (robot_assistant.control.ArmMeasurement).
+
+        Default: positions only, everything else reported healthy. Real drivers override this.
+        """
+        from ..control import ArmMeasurement
+
+        return ArmMeasurement(stamp=now, position=self.joint_positions(), torque_on=True)
+
+    def set_torque(self, on: bool) -> None:
+        """Switch the servos' holding torque on or off. Default: always on."""
+
     def tool_pose(self) -> np.ndarray:
         """4x4 world pose of the tool, from forward kinematics on the current joints."""
         return self.chain.fk(self.joint_positions())

@@ -45,6 +45,8 @@ class SimArm(ArmInterface):
             self._grip_act = np.array([m.actuator(n).id for n in FINGERS])
             half = g.max_opening / 2.0
             self._grip_value = lambda frac: frac * half
+        self._gains = (m.actuator_gainprm[self._act].copy(), m.actuator_biasprm[self._act].copy())
+        self.torque_on = True
         self.reset()
 
     def reset(self, q: np.ndarray | None = None, gripper: float = 1.0) -> None:
@@ -77,6 +79,27 @@ class SimArm(ArmInterface):
     @property
     def time(self) -> float:
         return float(self.data.time)
+
+    def set_torque(self, on: bool) -> None:
+        """Torque off makes the arm joints limp (they sag under gravity, like the real servos)."""
+        if on == self.torque_on:
+            return
+        m = self.model
+        gain, bias = self._gains
+        m.actuator_gainprm[self._act] = gain if on else 0.0
+        m.actuator_biasprm[self._act] = bias if on else 0.0
+        if on:
+            self.data.ctrl[self._act] = self.joint_positions()  # hold where it is now
+        self.torque_on = on
+
+    def measure(self, now: float):
+        from ..control import ArmMeasurement
+
+        force = self.data.actuator_force[self._act]
+        limit = self.cfg.sim.torque_limit
+        return ArmMeasurement(stamp=now, position=self.joint_positions(), velocity=self.joint_velocities(),
+                              load=force / limit, current_a=2.7 * np.abs(force) / 2.94,  # ST3215: 2.7 A at stall
+                              torque_on=self.torque_on)
 
     def tool_position_sim(self) -> np.ndarray:
         """Tool position as MuJoCo computes it (used to cross-check our FK)."""

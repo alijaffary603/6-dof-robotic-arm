@@ -1,0 +1,96 @@
+// Proves the control-loop code never touches the heap: allocation can take unbounded time (the
+// allocator may lock or ask the OS for memory), which is what a fixed-rate loop can't afford.
+//
+// This file replaces global operator new for the whole test binary and counts calls while a
+// guard is active. Sanitizer builds intercept malloc underneath, which is fine: we count at the
+// operator new level.
+
+#include <gtest/gtest.h>
+
+#include <atomic>
+#include <cstdlib>
+#include <new>
+
+#include "rac/fault_monitor.hpp"
+#include "rac/ik.hpp"
+#include "rac/motion_limiter.hpp"
+#include "rac/robot_state.hpp"
+#include "test_arm.hpp"
+
+namespace {
+std::atomic<bool> g_counting{false};
+std::atomic<long> g_allocations{0};
+
+void* counted_alloc(std::size_t size) {
+  if (g_counting.load(std::memory_order_relaxed)) g_allocations.fetch_add(1, std::memory_order_relaxed);
+  if (void* p = std::malloc(size == 0 ? 1 : size)) return p;
+  throw std::bad_alloc();
+}
+
+struct CountAllocations {
+  CountAllocations() {
+    g_allocations = 0;
+    g_counting = true;
+  }
+  ~CountAllocations() { g_counting = false; }
+  long count() const { return g_allocations.load(); }
+};
+}  // namespace
+
+void* operator new(std::size_t size) { return counted_alloc(size); }
+void* operator new[](std::size_t size) { return counted_alloc(size); }
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete[](void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+
+namespace rac {
+namespace {
+
+TEST(NoAllocation, TheCounterWorks) {
+  CountAllocations guard;
+  auto* p = new int(3);
+  delete p;
+  EXPECT_EQ(guard.count(), 1);
+}
+
+TEST(NoAllocation, ControlLoopBuildingBlocks) {
+  const ArmModel arm = test::placeholder_arm();
+  const int n = arm.dof();
+  MotionLimiter limiter(JointVector::Constant(n, 1.5), JointVector::Constant(n, 6.0), JointVector::Constant(n, 60.0));
+  limiter.reset(test::home());
+  FaultMonitor monitor(FaultLimits{}, arm.lower(), arm.upper());
+  StateMachine sm;
+  Measurement m;
+  m.dof = n;
+  for (auto& s : m.joints) {
+    s.valid = true;
+    s.voltage_v = 12.0;
+  }
+  IkTarget target;
+  target.position = arm.fk(test::home()).translation() + Vec3(0.02, 0.01, -0.01);
+  target.mode = OrientationMode::kAxis;
+  target.axis = Vec3::UnitX();
+  IkOptions opt;
+  opt.max_iterations = 30;
+  JointVector q = test::home();
+
+  CountAllocations guard;
+  for (int tick = 0; tick < 100; ++tick) {
+    const double now = 0.02 * tick;
+    m.stamp = now;
+    for (int i = 0; i < n; ++i) m.joints[static_cast<std::size_t>(i)].position = q[i];
+    const FaultReport faults = monitor.check(m, &q, now);
+    sm.set_faults(faults.mask);
+    const Pose T = arm.fk(q);
+    const Jacobian J = arm.jacobian(q);
+    const IkResult ik = solve_ik(arm, target, q, opt);
+    q = limiter.step(ik.q, 0.02);
+    (void)T;
+    (void)J;
+  }
+  EXPECT_EQ(guard.count(), 0) << "heap allocations inside the control loop";
+}
+
+}  // namespace
+}  // namespace rac

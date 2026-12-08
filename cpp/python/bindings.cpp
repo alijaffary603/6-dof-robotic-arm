@@ -11,8 +11,11 @@
 #include <optional>
 #include <string>
 
+#include "rac/fault_monitor.hpp"
 #include "rac/ik.hpp"
 #include "rac/kinematics.hpp"
+#include "rac/motion_limiter.hpp"
+#include "rac/robot_state.hpp"
 #include "rac/rotation.hpp"
 
 namespace py = pybind11;
@@ -28,6 +31,21 @@ rac::JointVector to_joints(const rac::ArmModel& model, const Eigen::Ref<const Ei
 }
 
 Eigen::Matrix4d to_matrix(const rac::Pose& p) { return p.matrix(); }
+
+rac::JointVector to_vector(const Eigen::Ref<const Eigen::VectorXd>& v, Eigen::Index n, const char* what) {
+  if (v.size() != n) {
+    throw py::value_error(std::string(what) + ": expected " + std::to_string(n) + " values, got " +
+                          std::to_string(v.size()));
+  }
+  return rac::JointVector(v);
+}
+
+rac::JointVector any_joint_vector(const Eigen::Ref<const Eigen::VectorXd>& v) {
+  if (v.size() < 1 || v.size() > rac::kMaxDof) {
+    throw py::value_error("expected 1.." + std::to_string(rac::kMaxDof) + " joints, got " + std::to_string(v.size()));
+  }
+  return rac::JointVector(v);
+}
 
 }  // namespace
 
@@ -146,4 +164,145 @@ PYBIND11_MODULE(_core, m) {
 
   m.def("log_so3", &rac::log_so3, "R"_a);
   m.def("rotation_error", &rac::rotation_error, "current"_a, "target"_a);
+
+  // ---- Stage 2: robot state machine, fault monitor, motion limiter
+
+  py::enum_<rac::RobotState>(m, "RobotState")
+      .value("DISABLED", rac::RobotState::kDisabled)
+      .value("ENABLING", rac::RobotState::kEnabling)
+      .value("READY", rac::RobotState::kReady)
+      .value("ACTIVE", rac::RobotState::kActive)
+      .value("HOLDING", rac::RobotState::kHolding)
+      .value("FAULT", rac::RobotState::kFault)
+      .value("ESTOP", rac::RobotState::kEStop)
+      .def("__str__", [](rac::RobotState s) { return std::string(rac::to_string(s)); });
+
+  py::enum_<rac::RobotEvent>(m, "RobotEvent")
+      .value("ENABLE", rac::RobotEvent::kEnable)
+      .value("ENABLED", rac::RobotEvent::kEnabled)
+      .value("DISABLE", rac::RobotEvent::kDisable)
+      .value("START", rac::RobotEvent::kStart)
+      .value("HOLD", rac::RobotEvent::kHold)
+      .value("RESUME", rac::RobotEvent::kResume)
+      .value("STOP", rac::RobotEvent::kStop)
+      .value("ACKNOWLEDGE", rac::RobotEvent::kAcknowledge)
+      .value("ESTOP_PRESSED", rac::RobotEvent::kEStopPressed)
+      .value("ESTOP_RELEASED", rac::RobotEvent::kEStopReleased)
+      .def("__str__", [](rac::RobotEvent e) { return std::string(rac::to_string(e)); });
+
+  py::class_<rac::StateMachine>(m, "StateMachine")
+      .def(py::init<>())
+      .def_property_readonly("state", &rac::StateMachine::state)
+      .def_property_readonly("faults", &rac::StateMachine::faults)
+      .def("handle", &rac::StateMachine::handle, "event"_a)
+      .def("set_faults", &rac::StateMachine::set_faults, "mask"_a)
+      .def_property_readonly("motion_allowed", &rac::StateMachine::motion_allowed)
+      .def_property_readonly("torque_wanted", &rac::StateMachine::torque_wanted);
+
+  py::module_ f = m.def_submodule("fault", "Fault bits (FaultReport.mask)");
+  f.attr("NON_FINITE") = rac::fault::kNonFinite;
+  f.attr("STALE") = rac::fault::kStale;
+  f.attr("MISSING_SERVO") = rac::fault::kMissingServo;
+  f.attr("JUMP") = rac::fault::kJump;
+  f.attr("OUT_OF_RANGE") = rac::fault::kOutOfRange;
+  f.attr("TRACKING") = rac::fault::kTracking;
+  f.attr("OVER_TEMPERATURE") = rac::fault::kOverTemperature;
+  f.attr("OVER_CURRENT") = rac::fault::kOverCurrent;
+  f.attr("UNDER_VOLTAGE") = rac::fault::kUnderVoltage;
+  f.attr("OVER_VOLTAGE") = rac::fault::kOverVoltage;
+  f.attr("SERVO_ERROR") = rac::fault::kServoError;
+  f.attr("COMMAND_TIMEOUT") = rac::fault::kCommandTimeout;
+  f.def("describe", &rac::fault::describe, "mask"_a);
+
+  py::class_<rac::FaultLimits>(m, "FaultLimits")
+      .def(py::init<>())
+      .def_readwrite("stale_after", &rac::FaultLimits::stale_after)
+      .def_readwrite("missing_cycles", &rac::FaultLimits::missing_cycles)
+      .def_readwrite("max_plausible_speed", &rac::FaultLimits::max_plausible_speed)
+      .def_readwrite("jump_tolerance", &rac::FaultLimits::jump_tolerance)
+      .def_readwrite("range_margin", &rac::FaultLimits::range_margin)
+      .def_readwrite("max_tracking_error", &rac::FaultLimits::max_tracking_error)
+      .def_readwrite("max_temperature_c", &rac::FaultLimits::max_temperature_c)
+      .def_readwrite("max_current_a", &rac::FaultLimits::max_current_a)
+      .def_readwrite("min_voltage_v", &rac::FaultLimits::min_voltage_v)
+      .def_readwrite("max_voltage_v", &rac::FaultLimits::max_voltage_v)
+      .def_readwrite("servo_status_mask", &rac::FaultLimits::servo_status_mask);
+
+  py::class_<rac::FaultReport>(m, "FaultReport")
+      .def_readonly("mask", &rac::FaultReport::mask)
+      .def_property_readonly("per_joint", [](const rac::FaultReport& r) {
+        return std::vector<std::uint32_t>(r.per_joint.begin(), r.per_joint.end());
+      })
+      .def("any", &rac::FaultReport::any)
+      .def("__str__", [](const rac::FaultReport& r) { return rac::fault::describe(r.mask); });
+
+  py::class_<rac::FaultMonitor>(m, "FaultMonitor")
+      .def(py::init([](const rac::FaultLimits& limits, const Eigen::Ref<const Eigen::VectorXd>& lower,
+                       const Eigen::Ref<const Eigen::VectorXd>& upper) {
+             return rac::FaultMonitor(limits, any_joint_vector(lower), any_joint_vector(upper));
+           }),
+           "limits"_a, "lower"_a, "upper"_a)
+      .def(
+          "check",
+          [](rac::FaultMonitor& self, double stamp, const Eigen::Ref<const Eigen::VectorXd>& position,
+             const Eigen::Ref<const Eigen::VectorXd>& velocity, const Eigen::Ref<const Eigen::VectorXd>& load,
+             const Eigen::Ref<const Eigen::VectorXd>& temperature_c, const Eigen::Ref<const Eigen::VectorXd>& voltage_v,
+             const Eigen::Ref<const Eigen::VectorXd>& current_a, const std::vector<int>& status,
+             const std::vector<bool>& valid, std::optional<Eigen::VectorXd> q_reference, double now) {
+            const Eigen::Index n = position.size();
+            if (n < 1 || n > rac::kMaxDof) throw py::value_error("bad number of joints");
+            for (const auto* v : {&velocity, &load, &temperature_c, &voltage_v, &current_a}) {
+              if (v->size() != n) throw py::value_error("all per-joint arrays must have the same length");
+            }
+            if (status.size() != static_cast<std::size_t>(n) || valid.size() != static_cast<std::size_t>(n)) {
+              throw py::value_error("status and valid must have one entry per joint");
+            }
+            rac::Measurement m;
+            m.stamp = stamp;
+            m.dof = static_cast<int>(n);
+            for (Eigen::Index i = 0; i < n; ++i) {
+              rac::ServoReading& s = m.joints[static_cast<std::size_t>(i)];
+              const auto k = static_cast<std::size_t>(i);
+              s = {position[i], velocity[i], load[i], temperature_c[i], voltage_v[i], current_a[i],
+                   static_cast<std::uint8_t>(status[k]), valid[k]};
+            }
+            rac::JointVector ref;
+            if (q_reference) ref = to_vector(*q_reference, n, "q_reference");
+            return self.check(m, q_reference ? &ref : nullptr, now);
+          },
+          "stamp"_a, "position"_a, "velocity"_a, "load"_a, "temperature_c"_a, "voltage_v"_a, "current_a"_a,
+          "status"_a, "valid"_a, "q_reference"_a, "now"_a)
+      .def("reset", &rac::FaultMonitor::reset);
+
+  py::class_<rac::MotionLimiter>(m, "MotionLimiter")
+      .def(py::init([](const Eigen::Ref<const Eigen::VectorXd>& v, const Eigen::Ref<const Eigen::VectorXd>& a,
+                       const Eigen::Ref<const Eigen::VectorXd>& j) {
+             return rac::MotionLimiter(any_joint_vector(v), any_joint_vector(a), any_joint_vector(j));
+           }),
+           "max_velocity"_a, "max_acceleration"_a, "max_jerk"_a)
+      .def(
+          "reset",
+          [](rac::MotionLimiter& self, const Eigen::Ref<const Eigen::VectorXd>& q) {
+            self.reset(to_vector(q, self.dof(), "q"));
+          },
+          "q"_a)
+      .def(
+          "sync",
+          [](rac::MotionLimiter& self, const Eigen::Ref<const Eigen::VectorXd>& q,
+             const Eigen::Ref<const Eigen::VectorXd>& velocity) {
+            self.sync(to_vector(q, self.dof(), "q"), to_vector(velocity, self.dof(), "velocity"));
+          },
+          "q"_a, "velocity"_a)
+      .def(
+          "step",
+          [](rac::MotionLimiter& self, const Eigen::Ref<const Eigen::VectorXd>& target, double dt) {
+            if (!(dt > 0.0)) throw py::value_error("dt must be positive");
+            return Eigen::VectorXd(self.step(to_vector(target, self.dof(), "target"), dt));
+          },
+          "target"_a, "dt"_a)
+      .def_property_readonly("position", [](const rac::MotionLimiter& s) { return Eigen::VectorXd(s.position()); })
+      .def_property_readonly("velocity", [](const rac::MotionLimiter& s) { return Eigen::VectorXd(s.velocity()); })
+      .def_property_readonly("acceleration",
+                             [](const rac::MotionLimiter& s) { return Eigen::VectorXd(s.acceleration()); })
+      .def_static("landing_tolerance", &rac::MotionLimiter::landing_tolerance, "max_jerk"_a, "dt"_a);
 }

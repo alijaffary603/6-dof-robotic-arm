@@ -1,7 +1,10 @@
 add_library(rac_core
   src/kinematics.cpp
   src/ik.cpp
-  src/rotation.cpp)
+  src/rotation.cpp
+  src/robot_state.cpp
+  src/fault_monitor.cpp
+  src/motion_limiter.cpp)
 add_library(rac::core ALIAS rac_core)
 target_include_directories(rac_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(rac_core PUBLIC rac_eigen)
@@ -18,7 +21,11 @@ if(RAC_BUILD_TESTS)
   add_executable(rac_tests
     tests/test_kinematics.cpp
     tests/test_ik.cpp
-    tests/test_rotation.cpp)
+    tests/test_rotation.cpp
+    tests/test_robot_state.cpp
+    tests/test_fault_monitor.cpp
+    tests/test_motion_limiter.cpp
+    tests/test_no_alloc.cpp)
   target_link_libraries(rac_tests PRIVATE rac_core GTest::gtest_main)
   rac_set_warnings(rac_tests)
   include(GoogleTest)

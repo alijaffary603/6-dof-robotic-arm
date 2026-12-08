@@ -83,8 +83,34 @@ safety:
     min_z: 0.02              # m: no part of the arm may go below this height
     max_radius: 0.45         # m: tool must stay within this distance of the base axis
 
+motion:                      # motion limiter: smooth references for the servos (per joint)
+  max_acceleration: 360      # deg/s^2  (ASSUMED: tune on the real arm)
+  max_jerk: 3600             # deg/s^3  (ASSUMED)
+
+faults:                      # fault monitor thresholds: any of these -> Fault, arm holds position
+  stale_after: 0.1           # s without a new servo reading
+  missing_cycles: 3          # unanswered reads in a row before a servo counts as missing
+  max_plausible_speed: 600   # deg/s: a faster change between two readings is a sensor glitch
+  range_margin: 10           # deg past a joint limit before a reading counts as implausible
+  max_tracking_error: 10     # deg between where the arm was sent and where it is (blocked?)
+  max_temperature_c: 65      # ST3215 (verify its own cutoff on the real servos)
+  max_current_a: 2.0         # per servo; stall is 2.7 A
+  min_voltage: 10.5          # V: 3.5 V/cell on the 3S LiPo. Below this, stop and charge.
+  max_voltage: 12.9          # V: a full 3S pack is 12.6 V
+  servo_status_mask: 0xFF    # which ST3215 status bits count as errors (check on hardware)
+
+# Bus servos, by joint. IDs follow firmware/README.md. zero/direction (and the gripper's open/closed)
+# are written by scripts/calibrate_servos.py; until then the arm refuses to enable torque.
+servos:
+  yaw:         {id: 1, zero: null, direction: null}
+  shoulder:    {id: 2, zero: null, direction: null}
+  elbow:       {id: 3, zero: null, direction: null}
+  wrist_pitch: {id: 4, zero: null, direction: null}
+  wrist_roll:  {id: 5, zero: null, direction: null}
+  gripper:     {id: 6, open: null, closed: null}
+
 serial:
-  port: null                 # e.g. /dev/tty.usbserial-0001  (run: ls /dev/tty.usb*)
+  port: null                 # e.g. /dev/cu.usbserial-0001  (run: ls /dev/cu.usb*)
   baud: 115200
 
 cameras:

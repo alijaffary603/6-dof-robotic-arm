@@ -30,6 +30,15 @@ def offer_pose(palm: np.ndarray, standoff: float, base: np.ndarray | None = None
 
 
 @dataclass
+class Proposal:
+    """What a task wants this tick. The control core smooths it and the shield verifies it."""
+
+    q_target: np.ndarray
+    target_position: np.ndarray | None = None  # where the task wants the tool (for logs and markers)
+    ik: IKResult | None = None
+
+
+@dataclass
 class HandoverStep:
     q_command: np.ndarray  # send this to the arm
     q_reference: np.ndarray  # the reference the step started from
@@ -73,30 +82,45 @@ class ReferenceTracker:
 
 
 class ScriptedHandover:
-    def __init__(self, chain: ArmChain, shield: SafetyShield, standoff: float = 0.12, ik_iterations: int = 30):
+    """Two ways to use it:
+    - propose(): the task alone, for robot_assistant.control.ControlCore (limiter, faults, states, shield).
+    - step(): task + shield in one call, the original standalone loop (sim tests, RL environment).
+    """
+
+    def __init__(self, chain: ArmChain, shield: SafetyShield | None = None, standoff: float = 0.12,
+                 ik_iterations: int = 30, perception_timeout: float | None = None):
+        if shield is None and perception_timeout is None:
+            raise ValueError("pass a shield (for step()) or a perception_timeout (for propose())")
         self.chain = chain
         self.shield = shield
         self.standoff = standoff
         self.ik_iterations = ik_iterations
+        self.perception_timeout = perception_timeout if perception_timeout is not None else shield.cfg.perception_timeout
         self.tracker = ReferenceTracker()
 
     def reset(self, q: np.ndarray | None = None) -> None:
         self.tracker.reset(q)
 
-    def step(self, q_measured: np.ndarray, hand: HumanObservation | None, now: float, dt: float) -> HandoverStep:
-        """One control tick. hand.points[0] must be the palm center."""
-        q_ref, fault = self.tracker.reference(q_measured)
-        visible = hand is not None and (now - hand.timestamp) <= self.shield.cfg.perception_timeout
-        if not visible:
-            # Nobody to hand to: hold still (the shield still runs, e.g. for joint limits).
-            decision = self.shield.filter(q_ref, q_ref, dt, hand, now)
-            self.tracker.commit(decision.q)
-            return HandoverStep(decision.q, q_ref, None, None, decision, fault)
-
+    def propose(self, q_ref: np.ndarray, hand: HumanObservation | None, now: float) -> Proposal | None:
+        """Joint target that offers the gripper to the palm, or None if nobody is visible (hold)."""
+        if hand is None or now - hand.timestamp > self.perception_timeout:
+            return None
         target, axis = offer_pose(hand.points[0], self.standoff)
         # Seed IK with the reference so consecutive solutions stay close (smooth tracking).
         ik = solve_ik(self.chain, target, q_ref, target_axis=axis, max_iterations=self.ik_iterations)
-        # Even an unconverged IK result moves toward the target; the shield bounds the step.
-        decision = self.shield.filter(q_ref, ik.q, dt, hand, now)
+        # Even an unconverged IK result moves toward the target; later stages bound the step.
+        return Proposal(ik.q, target, ik)
+
+    def step(self, q_measured: np.ndarray, hand: HumanObservation | None, now: float, dt: float) -> HandoverStep:
+        """One control tick. hand.points[0] must be the palm center."""
+        if self.shield is None:
+            raise ValueError("step() needs a shield")
+        q_ref, fault = self.tracker.reference(q_measured)
+        proposal = self.propose(q_ref, hand, now)
+        # Nobody to hand to: hold still (the shield still runs, e.g. for joint limits).
+        q_target = q_ref if proposal is None else proposal.q_target
+        decision = self.shield.filter(q_ref, q_target, dt, hand, now)
         self.tracker.commit(decision.q)
-        return HandoverStep(decision.q, q_ref, target, ik, decision, fault)
+        if proposal is None:
+            return HandoverStep(decision.q, q_ref, None, None, decision, fault)
+        return HandoverStep(decision.q, q_ref, proposal.target_position, proposal.ik, decision, fault)
