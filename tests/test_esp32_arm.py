@@ -98,9 +98,11 @@ def test_enable_start_and_follow_a_hand(rig):
     rig.run(3.0, RobotEvent.START)
     assert rig.core.state == RobotState.ACTIVE
     assert not any(o.faults.any() for o in rig.outputs)
-    # The fake servos really moved: they're where the laptop last sent them (within a step or two).
+    # Compare at rest: while moving, 20-40 ms of serial latency at up to 1.6 rad/s is a few
+    # hundredths of a radian of honest lag, which made a moving comparison flaky.
+    rig.run(1.0, RobotEvent.HOLD)
     q = rig.arm.joint_positions()
-    assert np.max(np.abs(q - rig.outputs[-1].q_command)) < 0.05
+    assert np.max(np.abs(q - rig.outputs[-1].q_command)) < 3 * TICK, "servos should end where they were sent"
     start = rig.outputs[0].q_command
     assert np.max(np.abs(q - start)) > 0.05, "the arm should have moved toward the hand"
 
