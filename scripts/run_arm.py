@@ -1,0 +1,198 @@
+"""Run the arm: ControlCore + an arm (sim / fake board / real) + a hand (synthetic / camera).
+
+    .venv/bin/python scripts/run_arm.py                          # simulated arm, simulated hand
+    .venv/bin/python scripts/run_arm.py --arm fake               # real-hardware code path vs a simulated board
+    .venv/bin/python scripts/run_arm.py --arm real --hand camera # the real arm following your hand
+    .venv/bin/mjpython scripts/run_arm.py --viewer               # simulated arm in the 3D viewer
+
+Keys (when run in a terminal): e enable · s start · h hold · r resume · x stop · d disable ·
+a acknowledge a fault · q quit. Without a terminal (or with --auto) it enables and starts by itself.
+
+Every tick (50 Hz): read the arm -> ControlCore (faults, state, task, motion limiter, safety shield)
+-> command the arm. On exit it prints loop timing: this runs on macOS, which is soft real-time, so
+it reports how late ticks were instead of pretending they never are.
+
+Real arm checklist: firmware flashed, servos calibrated (scripts/calibrate_servos.py), serial.port
+set, battery through the fuse, e-stop within reach, arm resting in a safe pose, nothing in its way.
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import select
+import sys
+import termios
+import time
+import tty
+from contextlib import ExitStack
+
+import numpy as np
+
+from robot_assistant import _core
+from robot_assistant.config import BusServoConfig, GripperServoConfig, load_config
+from robot_assistant.control import ControlCore, RobotEvent, RobotState
+from robot_assistant.safety import HumanObservation
+from robot_assistant.sim.hand_paths import SyntheticHandPath
+from robot_assistant.skills import ScriptedHandover
+
+DT = 0.02
+KEYS = {"e": RobotEvent.ENABLE, "s": RobotEvent.START, "h": RobotEvent.HOLD, "r": RobotEvent.RESUME,
+        "x": RobotEvent.STOP, "d": RobotEvent.DISABLE, "a": RobotEvent.ACKNOWLEDGE}
+
+
+class Keyboard:
+    """Single key presses from the terminal without Enter, or nothing when not interactive."""
+
+    def __init__(self, enabled: bool):
+        self.enabled = enabled and sys.stdin.isatty()
+        self._saved = None
+
+    def __enter__(self):
+        if self.enabled:
+            self._saved = termios.tcgetattr(sys.stdin)
+            tty.setcbreak(sys.stdin.fileno())
+        return self
+
+    def __exit__(self, *exc):
+        if self._saved is not None:
+            termios.tcsetattr(sys.stdin, termios.TCSADRAIN, self._saved)
+
+    def key(self) -> str | None:
+        if self.enabled and select.select([sys.stdin], [], [], 0)[0]:
+            return sys.stdin.read(1).lower()
+        return None
+
+
+def pretend_calibrated(cfg):
+    """For --arm fake with an uncalibrated robot.yaml: a made-up calibration, so the path can run."""
+    if cfg.servos and all(s.calibrated for s in cfg.servos.values()) and cfg.gripper_servo.calibrated:
+        return cfg
+    servos = {n: BusServoConfig(id=s.id, zero_raw=2048, direction=1) for n, s in cfg.servos.items()}
+    print("note: robot.yaml isn't calibrated yet; the fake board uses a made-up calibration")
+    return dataclasses.replace(cfg, servos=servos,
+                               gripper_servo=GripperServoConfig(cfg.gripper_servo.id, open_raw=1500, closed_raw=2600))
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--arm", choices=["sim", "fake", "real"], default="sim")
+    ap.add_argument("--hand", choices=["synthetic", "camera"], default="synthetic")
+    ap.add_argument("--camera", default="main", help="camera name in robot.yaml (calibrated)")
+    ap.add_argument("--seconds", type=float, default=None, help="stop after this long (default: until q)")
+    ap.add_argument("--auto", action="store_true", help="enable and start automatically")
+    ap.add_argument("--viewer", action="store_true", help="3D viewer (sim only; macOS: run with mjpython)")
+    ap.add_argument("--lunges", action="store_true", help="synthetic hand lunges at the arm now and then")
+    args = ap.parse_args()
+
+    cfg = load_config()
+    with ExitStack() as stack:
+        # ---- arm and clock
+        board = None
+        if args.arm == "sim":
+            from robot_assistant.hardware import SimArm
+
+            arm = SimArm(cfg)
+            clock = _core.BoardLink.now
+        else:
+            from robot_assistant.hardware.esp32_arm import Esp32Arm, fake_board_for
+
+            if args.arm == "fake":
+                cfg = pretend_calibrated(cfg)
+                board = fake_board_for(cfg)
+            arm = stack.enter_context(Esp32Arm(cfg, port=board.port if board else None))
+            clock = Esp32Arm.now
+            print(f"board: firmware {arm.info['firmware']}, servo IDs {arm.info['ids']}")
+
+        # ---- hand
+        t0 = clock()
+        if args.hand == "camera":
+            from robot_assistant.perception.live import LiveHand
+
+            live = stack.enter_context(LiveHand(args.camera, clock=clock))
+            hand_at = lambda now: live.observation()  # noqa: E731
+        else:
+            path = SyntheticHandPath(center=(0.44, 0.0, 0.25), lunge_every=6.0 if args.lunges else 0)
+            hand_at = lambda now: HumanObservation(points=[path.position(now - t0)], timestamp=now)  # noqa: E731
+
+        task = ScriptedHandover(arm.chain, perception_timeout=cfg.safety.perception_timeout)
+        core = ControlCore(cfg, arm.chain, task, DT)
+        keyboard = stack.enter_context(Keyboard(not args.auto))
+        auto = args.auto or not keyboard.enabled
+        if auto:
+            core.request(RobotEvent.ENABLE)
+        print("keys: e enable · s start · h hold · r resume · x stop · d disable · a acknowledge · q quit"
+              if keyboard.enabled else "auto: enable, then start")
+
+        viewer = None
+        if args.viewer:
+            if args.arm != "sim":
+                sys.exit("--viewer is for --arm sim")
+            import mujoco.viewer
+
+            viewer = stack.enter_context(mujoco.viewer.launch_passive(arm.model, arm.data))
+            viewer.cam.lookat[:], viewer.cam.distance, viewer.cam.azimuth = [0.22, 0, 0.2], 1.3, 135
+
+        # ---- loop
+        compute_ms, late_ms, started = [], [], False
+        next_tick, last_status = clock(), 0.0
+        while True:
+            now = clock()
+            late_ms.append(max(0.0, (now - next_tick) * 1000))
+            if args.seconds is not None and now - t0 >= args.seconds:
+                break
+            key = keyboard.key()
+            if key == "q":
+                break
+            if key in KEYS:
+                if KEYS[key] == RobotEvent.ACKNOWLEDGE:
+                    arm.clear_faults()
+                core.request(KEYS[key])
+            if auto and not started and core.state == RobotState.READY:
+                core.request(RobotEvent.START)
+                started = True
+
+            meas = arm.measure(now)
+            human = hand_at(now)
+            tic = time.perf_counter()
+            out = core.update(now, meas, human)
+            compute_ms.append((time.perf_counter() - tic) * 1000)
+            arm.set_torque(out.torque)
+            arm.command(out.q_command)
+            for e in out.events:
+                print(f"\n[{now - t0:6.2f} s] {e}")
+
+            if args.arm == "sim":
+                if human is not None:
+                    arm.set_marker("human_hand", human.points[0])
+                if out.proposal is not None:
+                    arm.set_marker("target", out.proposal.target_position)
+                arm.advance(DT)
+                if viewer is not None:
+                    if not viewer.is_running():
+                        break
+                    viewer.sync()
+                next_tick += DT
+                time.sleep(max(0.0, next_tick - clock()))
+            else:
+                arm.advance(DT)  # waits for the next tick itself, reading telemetry meanwhile
+                next_tick += DT
+
+            if now - last_status > 0.25:
+                last_status = now
+                reasons = ",".join(r for r in (out.shield.reasons if out.shield else []) if r != "joint_limit")
+                faults = _core.fault.describe(core.sm.faults) or "-"
+                print(f"\r{str(core.state):9s} faults: {faults:16s} shield: {reasons or '-':24s} "
+                      f"hand: {'seen' if human is not None else 'none':4s}", end="", flush=True)
+
+    c, late = np.array(compute_ms), np.array(late_ms)
+    if len(c):
+        print(f"\n\n{len(c)} ticks. Control compute: mean {c.mean():.2f} ms, p99 {np.percentile(c, 99):.2f} ms, "
+              f"max {c.max():.2f} ms (budget {DT * 1000:.0f} ms).")
+        print(f"Tick start lateness: p99 {np.percentile(late, 99):.2f} ms, max {late.max():.2f} ms, "
+              f"{int(np.sum(late > DT * 1000 / 2))} ticks more than half a period late (soft real-time).")
+    print(f"final state: {core.state}")
+
+
+if __name__ == "__main__":
+    main()

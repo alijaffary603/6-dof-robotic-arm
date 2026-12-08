@@ -17,3 +17,4 @@ build/
 # Compiled extension (built by pip install -e .), OS junk
 *.so
 .DS_Store
+data/print/
