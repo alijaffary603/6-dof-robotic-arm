@@ -9,6 +9,7 @@ models/*.task
 data/recordings/
 data/hand_paths/*.jsonl
 *.mp4
+data/videos/
 
 # CMake / scikit-build output
 build/

@@ -8,9 +8,9 @@ from robot_assistant.hardware import SimArm
 from robot_assistant.safety import HumanObservation, SafetyShield
 from robot_assistant.sim.cad_model import PAD_MESHES, derive_kinematics
 from robot_assistant.sim.hand_paths import SyntheticHandPath
-from robot_assistant.skills import ScriptedHandover
+from robot_assistant.skills import RecklessController, ScriptedHandover
 
-from .test_handover_sim import RecklessController, _assert_never_closes_in_inside_stop_zone, _closest_actual, _run
+from .test_handover_sim import _assert_never_closes_in_inside_stop_zone, _closest_actual, _run
 
 # A comfortable handover distance for this arm (palm 44 cm out, gripper ~32 cm out).
 HAND_CENTER = (0.44, 0.0, 0.25)

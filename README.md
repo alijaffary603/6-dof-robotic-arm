@@ -38,6 +38,7 @@ cmake --preset release && cmake --build --preset release && ./build/release/cpp/
 python scripts/sim_demo.py --headless      # handover on our CAD arm in simulation, prints metrics
 mjpython scripts/sim_demo.py               # same, in the 3D viewer (macOS needs mjpython)
 python scripts/sim_demo.py --record data/videos/handover.mp4   # save a video (or .gif)
+python scripts/record_sims.py              # record every important scenario to data/videos/ (see INDEX.md there)
 python -m mujoco.viewer --mjcf=assets/arm/arm.xml   # the raw CAD model with a slider per servo
 
 python scripts/import_arm_model.py --write # after re-exporting the CAD: update robot.yaml from it
