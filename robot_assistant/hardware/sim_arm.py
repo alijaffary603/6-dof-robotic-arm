@@ -1,0 +1,90 @@
+"""Simulated arm in MuJoCo, behind the same interface as the real arm.
+
+Uses the team's CAD model when robot.yaml has a `cad` section (sim/cad_model.py), otherwise
+a simple model generated from robot.yaml (sim/mjcf.py).
+"""
+
+from __future__ import annotations
+
+import mujoco
+import numpy as np
+
+from ..config import RobotConfig
+from ..sim.cad_model import build_cad_model, sync_coupled_joints
+from ..sim.mjcf import build_mjcf
+from .base import ArmInterface
+
+FINGERS = ("finger_left", "finger_right")
+
+
+class SimArm(ArmInterface):
+    def __init__(self, cfg: RobotConfig, *, xml: str | None = None):
+        super().__init__(cfg.chain())
+        self.cfg = cfg
+        if xml is not None:
+            self.model = mujoco.MjModel.from_xml_string(xml)
+        elif cfg.cad is not None:
+            self.model = build_cad_model(cfg)
+        else:
+            self.model = mujoco.MjModel.from_xml_string(build_mjcf(cfg))
+        self.data = mujoco.MjData(self.model)
+        m = self.model
+        self._qpos = np.array([m.joint(n).qposadr[0] for n in cfg.joint_names])
+        self._dof = np.array([m.joint(n).dofadr[0] for n in cfg.joint_names])
+        self._act = np.array([m.actuator(n).id for n in cfg.joint_names])
+        g = cfg.gripper
+        if g.joint is not None:
+            # One servo drives both fingers through gears (CAD model): opening -> joint angle.
+            self._grip_qpos = np.array([m.joint(g.joint).qposadr[0]])
+            self._grip_act = np.array([m.actuator(g.joint).id])
+            closed, opened = np.radians([g.closed_deg, g.open_deg])
+            self._grip_value = lambda frac: closed + frac * (opened - closed)
+        else:
+            # Two independent sliding fingers (generated model): opening -> slide distance.
+            self._grip_qpos = np.array([m.joint(n).qposadr[0] for n in FINGERS])
+            self._grip_act = np.array([m.actuator(n).id for n in FINGERS])
+            half = g.max_opening / 2.0
+            self._grip_value = lambda frac: frac * half
+        self.reset()
+
+    def reset(self, q: np.ndarray | None = None, gripper: float = 1.0) -> None:
+        mujoco.mj_resetData(self.model, self.data)
+        q = self.cfg.home if q is None else self.chain.clamp(q)
+        self.data.qpos[self._qpos] = q
+        self.data.ctrl[self._act] = q
+        g = self._grip_value(float(np.clip(gripper, 0.0, 1.0)))
+        self.data.qpos[self._grip_qpos] = g
+        self.data.ctrl[self._grip_act] = g
+        sync_coupled_joints(self.model, self.data)
+        mujoco.mj_forward(self.model, self.data)
+
+    def joint_positions(self) -> np.ndarray:
+        return self.data.qpos[self._qpos].copy()
+
+    def joint_velocities(self) -> np.ndarray:
+        return self.data.qvel[self._dof].copy()
+
+    def command(self, q: np.ndarray, gripper: float | None = None) -> None:
+        self.data.ctrl[self._act] = self.chain.clamp(np.asarray(q, dtype=float))
+        if gripper is not None:
+            self.data.ctrl[self._grip_act] = self._grip_value(float(np.clip(gripper, 0.0, 1.0)))
+
+    def advance(self, dt: float) -> None:
+        steps = max(1, int(round(dt / self.model.opt.timestep)))
+        for _ in range(steps):
+            mujoco.mj_step(self.model, self.data)
+
+    @property
+    def time(self) -> float:
+        return float(self.data.time)
+
+    def tool_position_sim(self) -> np.ndarray:
+        """Tool position as MuJoCo computes it (used to cross-check our FK)."""
+        return self.data.site("tool").xpos.copy()
+
+    def set_marker(self, body_name: str, position: np.ndarray) -> None:
+        """Move a mocap marker body (e.g. 'human_hand' or 'target')."""
+        mocap_id = int(self.model.body(body_name).mocapid[0])
+        if mocap_id < 0:
+            raise ValueError(f"body {body_name!r} is not a mocap body")
+        self.data.mocap_pos[mocap_id] = position

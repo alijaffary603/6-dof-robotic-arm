@@ -1,0 +1,102 @@
+# TEST FIXTURE: the original 6-joint placeholder arm, kept so unit tests have a stable,
+# simple geometry. The real arm is config/robot.yaml.
+#
+# Robot configuration: the single source of truth for the arm.
+#
+# Kinematics, the MuJoCo simulator, the safety shield and the serial driver
+# all read this file, so when you measure your real arm you only change it here.
+#
+# Units: lengths in METERS, angles in DEGREES (the code converts to radians).
+#
+# !! PLACEHOLDER GEOMETRY !!
+# These link lengths are typical for a desktop hobby arm. Replace them with
+# measurements from your arm before running on hardware.
+
+arm:
+  # How to measure `origin`: put the arm in its zero pose (every joint at 0,
+  # arm pointing straight up). `origin` is the offset from the previous
+  # joint's rotation center to this joint's rotation center.
+  # Axes: x = forward, y = left, z = up. Positive pitch tilts the arm forward.
+  joints:
+    - name: base_yaw
+      origin: [0.0, 0.0, 0.06]     # base plate -> base servo shaft
+      axis: [0, 0, 1]
+      limits: [-90, 90]
+      servo: {channel: 0, center: 90, direction: 1}
+
+    - name: shoulder_pitch
+      origin: [0.0, 0.0, 0.04]
+      axis: [0, 1, 0]
+      limits: [-90, 90]
+      servo: {channel: 1, center: 90, direction: 1}
+
+    - name: elbow_pitch
+      origin: [0.0, 0.0, 0.12]     # upper arm length
+      axis: [0, 1, 0]
+      limits: [-45, 135]           # asymmetric: elbow servo mounted so it bends forward further
+      servo: {channel: 2, center: 45, direction: 1}
+
+    - name: forearm_roll
+      origin: [0.0, 0.0, 0.06]
+      axis: [0, 0, 1]
+      limits: [-90, 90]
+      servo: {channel: 3, center: 90, direction: 1}
+
+    - name: wrist_pitch
+      origin: [0.0, 0.0, 0.06]
+      axis: [0, 1, 0]
+      limits: [-90, 90]
+      servo: {channel: 4, center: 90, direction: 1}
+
+    - name: wrist_roll
+      origin: [0.0, 0.0, 0.04]
+      axis: [0, 0, 1]
+      limits: [-90, 90]
+      servo: {channel: 5, center: 90, direction: 1}
+
+  # wrist_roll rotation center -> point between the gripper fingertips.
+  # The tool's +z axis is its "approach" direction (where the gripper points).
+  tool_offset: [0.0, 0.0, 0.06]
+
+  # Ready pose: upper arm slightly forward, forearm horizontal, gripper forward.
+  home: [0, 10, 80, 0, 0, 0]
+
+  # Hard cap on how fast any single joint may turn (deg/s).
+  max_joint_speed: 90
+
+gripper:
+  servo: {channel: 6, open: 40, closed: 110}   # servo degrees
+  max_opening: 0.05                             # m between fingertips when open (sim)
+
+# Physics settings for the MuJoCo model (does not affect the real arm).
+sim:
+  timestep: 0.002        # s
+  kp: 100                # servo stiffness (N*m/rad)
+  kv: 2                  # servo damping
+  armature: 0.01         # reflected motor inertia; also keeps the sim stable
+  torque_limit: 2.0      # N*m, ASSUMED usable torque. ST3215 12 V stall is 2.94 N*m (30 kg*cm, datasheet)
+
+# Safety shield: hand-written rules that every motion command passes through.
+# Learned policies (RL) never bypass these.
+safety:
+  stop_distance: 0.08        # m: inside this, the arm may not move closer to a person
+  slow_distance: 0.35        # m: start slowing down inside this distance
+  max_speed: 0.25            # m/s: fastest any point on the arm may move
+  min_speed: 0.03            # m/s: speed allowed right at the stop distance
+  blind_speed: 0.05          # m/s: cap when the person hasn't been seen recently
+  perception_timeout: 0.5    # s: after this long without a detection, assume "blind"
+  joint_limit_margin: 2      # deg: stay this far inside the joint limits
+  workspace:
+    min_z: 0.02              # m: no part of the arm may go below this height
+    max_radius: 0.45         # m: tool must stay within this distance of the base axis
+
+serial:
+  port: null                 # e.g. /dev/tty.usbmodem14101  (run: ls /dev/tty.usb*)
+  baud: 115200
+
+cameras:
+  # iPhone via Continuity Camera shows up as a normal webcam index.
+  # Run `python scripts/list_cameras.py` to find which index it is.
+  main: {source: 0, width: 1280, height: 720}
+  # Second iPhone through a streaming app: use the URL the app shows, e.g.
+  # side: {source: "http://192.168.1.20:8081/video", width: 1280, height: 720}

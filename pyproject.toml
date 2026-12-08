@@ -1,0 +1,33 @@
+[build-system]
+# The C++ core (cpp/) is compiled into robot_assistant._core by CMake during `pip install`.
+requires = ["scikit-build-core>=0.10", "pybind11>=2.13"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "robot-assistant"
+version = "0.1.0"
+description = "Vision-guided 6-DOF robot arm that hands tools to people"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+  "numpy>=2.0",
+  "pyyaml>=6.0",
+  "mujoco>=4.0,<5",
+  "opencv-contrib-python>=5.1",
+  "mediapipe>=1.2,<2",      # 1.x uses the Tasks API; the old `mp.solutions` API is gone
+  "pyserial>=3.5",
+  "gymnasium>=1.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "scikit-build-core>=0.10", "pybind11>=2.13", "cmake>=3.24", "ninja"]
+
+[tool.scikit-build]
+minimum-version = "build-system.requires"
+cmake.version = ">=3.24"
+cmake.build-type = "Release"
+build-dir = "build/py-{wheel_tag}"
+wheel.packages = ["robot_assistant"]
+sdist.exclude = ["build/", ".venv/", "models/*.task", "data/"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

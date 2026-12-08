@@ -1,0 +1,18 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+
+# Large or personal files
+models/*.task
+data/recordings/
+data/hand_paths/*.jsonl
+*.mp4
+
+# CMake / scikit-build output
+build/
+
+# Compiled extension (built by pip install -e .), OS junk
+*.so
+.DS_Store
