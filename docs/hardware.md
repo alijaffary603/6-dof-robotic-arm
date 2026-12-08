@@ -67,18 +67,35 @@ current) is roughly 190 bytes, which caps out near 60 Hz in theory. Passthrough 
 the independent safety layer (limits, watchdog, e-stop) that the firmware provides. Custom
 firmware runs the bus at 1 Mbps and talks to the laptop through a compact checked protocol.
 
-## Power budget: a real problem
-Six ST3215 servos can draw up to **6 × 2.7 A = 16.2 A** at stall, against the board's **5 A**
-rating. Normal motion draws far less, but the shoulder and elbow holding a tool at full extension
-can draw several amps each. Recommendation, to be confirmed by measuring current (the servos report it):
-- A separate 12 V supply rated ≥ 10 A, fused, feeding the servos through a bus power distribution
-  board, so the driver board carries data and its own logic power, not the servo current.
-- Firmware monitors per-servo current and voltage, and faults on sustained over-current or sag.
+## Power: 3S LiPo (5200 mAh, 60C, XT60)
+The team's supply is a 3-cell LiPo: 11.1 V nominal, 12.6 V full. Facts and what follows from them:
+
+| Fact | Value | Consequence |
+|---|---|---|
+| Voltage range | 12.6 V full → about 9.9 V empty under load | Inside the board's and servos' 6–12.6 V range, but a full pack sits **exactly at the top**. Never use a 4S pack (16.8 V) or a charger set to anything but 3S. |
+| What limits current | **Board: 5 A** (servo power goes straight through it). Pack (60C × 5.2 Ah, "312 A" on paper) and XT60 (~60 A) are both far above that. | The battery isn't the limit; the board is. Six ST3215 can draw 16.2 A at stall. |
+| Short-circuit current | A LiPo this size can push hundreds of amps into a short | **Fuse at the battery, always.** 5 A if all servo power runs through the board. |
+| Torque vs voltage | A DC motor's stall torque scales roughly with voltage | At 10.5 V expect ~12% less torque than the 12 V datasheet figure (2.94 → ~2.6 N·m). |
+| Runtime | 5.2 Ah at an estimated 1–2 A average | Roughly 2–4 hours, to be checked by measuring current. |
+
+**Nothing stops the servos from draining the pack below a safe voltage**, and an over-discharged LiPo is
+ruined or dangerous. Until the firmware enforces it:
+- Plug a LiPo voltage alarm (buzzer) into the balance lead and stop at **3.5 V per cell (10.5 V)**.
+  Never go below 3.0 V per cell (9.0 V).
+- The servos report their supply voltage (register 62), and `st3215_bringup` prints it. The Stage 5
+  firmware turns this into a fault: stop and hold below a threshold, refuse to start on a low pack.
+- Charge with a balance charger in 3S LiPo mode, in a LiPo-safe bag, never unattended. Store at about
+  3.8 V per cell (11.4 V). Stop using a pack that swells.
+
+**Wiring:** battery XT60 → inline fuse → e-stop switch (once built) → 5.5 × 2.1 mm barrel plug → board.
+Barrel jacks are typically rated around 5 A, which matches the board. If the measured current needs
+more than 5 A, feed the servos through a separate fused power distribution board and use the Waveshare
+board only for data. Measure first: the servos report their own current.
 
 ## Emergency stop (design, not yet built)
 The ST3215 has **no brake**. Cutting power drops the arm under gravity. The gear train resists back-driving somewhat, but how much is **unknown, so measure it**.
 - **Primary e-stop (independent of all software):** a latching mushroom switch in series with
-  the 12 V servo supply, rated for DC current at ≥ 10 A. This is an IEC 60204-1 "category 0" style
+  the battery's servo supply (after the fuse), rated for DC current at ≥ 10 A. This is an IEC 60204-1 "category 0" style
   stop: it always works, even if the firmware or laptop has crashed.
 - **Plan for collapse:** a padded rest or stand under the arm's folded pose; keep handover poses
   low; consider a spring counterbalance on the shoulder; keep held objects light.
