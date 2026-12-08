@@ -11,6 +11,8 @@
 #include <optional>
 #include <string>
 
+#include "rac/board_link.hpp"
+#include "rac/fake_board.hpp"
 #include "rac/fault_monitor.hpp"
 #include "rac/ik.hpp"
 #include "rac/kinematics.hpp"
@@ -212,6 +214,7 @@ PYBIND11_MODULE(_core, m) {
   f.attr("OVER_VOLTAGE") = rac::fault::kOverVoltage;
   f.attr("SERVO_ERROR") = rac::fault::kServoError;
   f.attr("COMMAND_TIMEOUT") = rac::fault::kCommandTimeout;
+  f.attr("SOFT_STOP") = rac::fault::kSoftStop;
   f.def("describe", &rac::fault::describe, "mask"_a);
 
   py::class_<rac::FaultLimits>(m, "FaultLimits")
@@ -305,4 +308,139 @@ PYBIND11_MODULE(_core, m) {
       .def_property_readonly("acceleration",
                              [](const rac::MotionLimiter& s) { return Eigen::VectorXd(s.acceleration()); })
       .def_static("landing_tolerance", &rac::MotionLimiter::landing_tolerance, "max_jerk"_a, "dt"_a);
+
+  // ---- Stage 5: laptop <-> board link, and a fake board for running it without hardware
+
+  py::module_ b = m.def_submodule("board", "Board protocol constants (protocol/src/rac_protocol.h)");
+  b.attr("PROTOCOL_VERSION") = racp::kVersion;
+  b.attr("DISABLED") = static_cast<int>(racp::BoardState::kDisabled);
+  b.attr("FOLLOWING") = static_cast<int>(racp::BoardState::kFollowing);
+  b.attr("HOLDING") = static_cast<int>(racp::BoardState::kHolding);
+  b.attr("WATCHDOG") = racp::board_fault::kWatchdog;
+  b.attr("SOFT_STOP") = racp::board_fault::kSoftStop;
+  b.attr("SERVO_MISSING") = racp::board_fault::kServoMissing;
+  b.attr("UNDER_VOLTAGE") = racp::board_fault::kUnderVoltage;
+  b.attr("OVER_TEMPERATURE") = racp::board_fault::kOverTemperature;
+  b.attr("CLAMPED") = racp::board_fault::kClamped;
+  b.attr("UNCALIBRATED") = racp::board_fault::kUncalibrated;
+
+  py::class_<rac::BoardLink>(m, "BoardLink")
+      .def(py::init<const std::string&, int>(), "port"_a, "baud"_a)
+      .def("hello", &rac::BoardLink::hello)
+      .def("enable", &rac::BoardLink::enable)
+      .def("disable", &rac::BoardLink::disable)
+      .def("clear_fault", &rac::BoardLink::clear_fault)
+      .def("set_middle", &rac::BoardLink::set_middle, "servo"_a)
+      .def("send_positions", &rac::BoardLink::send_positions, "goals"_a)
+      .def("poll", &rac::BoardLink::poll, "timeout_ms"_a, py::call_guard<py::gil_scoped_release>())
+      .def("telemetry",
+           [](const rac::BoardLink& link) -> py::object {
+             if (!link.telemetry()) return py::none();
+             const rac::BoardTelemetry& t = *link.telemetry();
+             const racp::TelemetryMsg& msg = t.msg;
+             py::list pos, speed, load, volt, temp, status, current, valid, torque;
+             for (std::uint8_t i = 0; i < msg.count; ++i) {
+               const racp::ServoTelemetry& s = msg.servo[i];
+               pos.append(s.position);
+               speed.append(s.speed);
+               load.append(s.load);
+               volt.append(s.voltage_dv);
+               temp.append(s.temperature_c);
+               status.append(s.status);
+               current.append(s.current_raw);
+               valid.append(bool(s.flags & racp::kServoValid));
+               torque.append(bool(s.flags & racp::kServoTorque));
+             }
+             py::dict d;
+             d["state"] = static_cast<int>(msg.state);
+             d["board_faults"] = msg.board_faults;
+             d["soft_stop"] = bool(msg.soft_stop);
+             d["last_seq"] = msg.last_seq;
+             d["loop_us_max"] = msg.loop_us_max;
+             d["rx_errors"] = msg.rx_errors;
+             d["seq"] = t.seq;
+             d["board_stamp_us"] = t.board_stamp_us;
+             d["received_at"] = t.received_at;
+             d["position"] = pos;
+             d["speed"] = speed;
+             d["load"] = load;
+             d["voltage_dv"] = volt;
+             d["temperature_c"] = temp;
+             d["status"] = status;
+             d["current_raw"] = current;
+             d["valid"] = valid;
+             d["torque"] = torque;
+             return std::move(d);
+           })
+      .def("info",
+           [](const rac::BoardLink& link) -> py::object {
+             if (!link.info()) return py::none();
+             const racp::InfoMsg& i = *link.info();
+             py::dict d;
+             d["protocol_version"] = i.protocol_version;
+             d["firmware"] = std::to_string(i.firmware_major) + "." + std::to_string(i.firmware_minor);
+             d["calibrated"] = bool(i.calibrated);
+             d["config_hash"] = i.config_hash;
+             d["ids"] = std::vector<int>(i.ids, i.ids + i.count);
+             return std::move(d);
+           })
+      .def("last_nack",
+           [](const rac::BoardLink& link) -> py::object {
+             if (!link.last_nack()) return py::none();
+             py::dict d;
+             d["rejected"] = static_cast<int>(link.last_nack()->rejected);
+             d["reason"] = static_cast<int>(link.last_nack()->reason);
+             d["seq"] = link.last_nack()->seq;
+             return std::move(d);
+           })
+      .def("stats",
+           [](const rac::BoardLink& link) {
+             const auto s = link.stats();
+             py::dict d;
+             d["frames_ok"] = s.frames_ok;
+             d["crc_errors"] = s.crc_errors;
+             d["cobs_errors"] = s.cobs_errors;
+             d["overflows"] = s.overflows;
+             d["telemetry"] = s.telemetry;
+             d["nacks"] = s.nacks;
+             d["version_mismatch"] = s.version_mismatch;
+             d["send_failures"] = s.send_failures;
+             return d;
+           })
+      .def_static("now", &rac::BoardLink::now);
+
+  py::class_<rac::FakeBoard>(m, "FakeBoard")
+      .def(py::init([](const std::vector<int>& ids, const std::vector<int>& min_raw, const std::vector<int>& max_raw,
+                       const std::vector<int>& speed_raw, bool calibrated, int watchdog_ms, int config_hash,
+                       const std::vector<double>& start_raw) {
+             const std::size_t n = ids.size();
+             if (n == 0 || n > racp::kMaxServos || min_raw.size() != n || max_raw.size() != n || speed_raw.size() != n) {
+               throw py::value_error("ids, min_raw, max_raw, speed_raw must have the same length (1..8)");
+             }
+             racp::BoardConfig c;
+             c.count = static_cast<std::uint8_t>(n);
+             for (std::size_t i = 0; i < n; ++i) {
+               c.ids[i] = static_cast<std::uint8_t>(ids[i]);
+               c.min_raw[i] = static_cast<std::uint16_t>(min_raw[i]);
+               c.max_raw[i] = static_cast<std::uint16_t>(max_raw[i]);
+               c.speed_raw[i] = static_cast<std::uint16_t>(speed_raw[i]);
+             }
+             c.calibrated = calibrated;
+             c.watchdog_ms = static_cast<std::uint32_t>(watchdog_ms);
+             c.config_hash = static_cast<std::uint16_t>(config_hash);
+             return std::make_unique<rac::FakeBoard>(c, start_raw);
+           }),
+           "ids"_a, "min_raw"_a, "max_raw"_a, "speed_raw"_a, "calibrated"_a = true, "watchdog_ms"_a = 200,
+           "config_hash"_a = 0, "start_raw"_a = std::vector<double>{})
+      .def_property_readonly("port", &rac::FakeBoard::port)
+      .def("set_soft_stop", &rac::FakeBoard::set_soft_stop, "on"_a)
+      .def("set_voltage_dv", &rac::FakeBoard::set_voltage_dv, "dv"_a)
+      .def("set_temperature", &rac::FakeBoard::set_temperature, "servo"_a, "celsius"_a)
+      .def("set_missing", &rac::FakeBoard::set_missing, "servo"_a, "missing"_a)
+      .def("set_blocked", &rac::FakeBoard::set_blocked, "servo"_a, "blocked"_a)
+      .def("set_silent", &rac::FakeBoard::set_silent, "silent"_a)
+      .def("move_by_hand", &rac::FakeBoard::move_by_hand, "servo"_a, "raw"_a)
+      .def("positions", &rac::FakeBoard::positions)
+      .def_property_readonly("state", [](const rac::FakeBoard& f) { return static_cast<int>(f.state()); })
+      .def_property_readonly("faults", &rac::FakeBoard::faults);
 }

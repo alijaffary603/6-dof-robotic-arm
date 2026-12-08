@@ -44,6 +44,9 @@ class ArmInterface(ABC):
     def set_torque(self, on: bool) -> None:
         """Switch the servos' holding torque on or off. Default: always on."""
 
+    def clear_faults(self) -> None:
+        """After an operator acknowledge: clear faults latched in the hardware itself. Default: none."""
+
     def tool_pose(self) -> np.ndarray:
         """4x4 world pose of the tool, from forward kinematics on the current joints."""
         return self.chain.fk(self.joint_positions())

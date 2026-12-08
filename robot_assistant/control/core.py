@@ -50,6 +50,7 @@ class ArmMeasurement:
     torque_on: bool = False
     estop: bool = False  # the board's e-stop / soft-stop input
     gripper: float | None = None  # 0 closed .. 1 open
+    extra_faults: int = 0  # fault bits found outside the FaultMonitor (e.g. the board is holding)
 
     def __post_init__(self):
         n = len(self.position)
@@ -133,7 +134,7 @@ class ControlCore:
             self.sm.handle(RobotEvent.ESTOP_PRESSED)
         elif not meas.estop and self.sm.state == RobotState.ESTOP:
             self.sm.handle(RobotEvent.ESTOP_RELEASED)
-        self.sm.set_faults(report.mask)
+        self.sm.set_faults(report.mask | meas.extra_faults)
         self._finish_enabling(meas)
         for event in self._requests:
             if not self.sm.handle(event):
@@ -141,7 +142,8 @@ class ControlCore:
             self._finish_enabling(meas)
         self._requests.clear()
         if self.sm.state != before:
-            events.append(f"{before} -> {self.sm.state}" + (f" ({report})" if report.any() else ""))
+            mask = report.mask | meas.extra_faults
+            events.append(f"{before} -> {self.sm.state}" + (f" ({_core.fault.describe(mask)})" if mask else ""))
 
         # Torque off (or about to be): the reference follows the arm, so enabling never jumps.
         if not self.sm.torque_wanted or not meas.torque_on or self.q_ref is None:

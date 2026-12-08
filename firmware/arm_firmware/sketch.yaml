@@ -1,0 +1,13 @@
+# Pinned build profile: same core and library versions on every machine and in CI.
+# RacProtocol is this repo's protocol/ folder: the same code the laptop compiles.
+profiles:
+  waveshare_servo_driver:
+    notes: Waveshare Servo Driver with ESP32 (ESP32 Dev Module) + Feetech ST3215 servos
+    fqbn: esp32:esp32:esp32
+    platforms:
+      - platform: esp32:esp32 (4.0.0)
+        platform_index_url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+    libraries:
+      - FTServo (2.0.0)
+      - dir: ../../protocol
+default_profile: waveshare_servo_driver

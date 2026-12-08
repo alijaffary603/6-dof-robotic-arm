@@ -6,6 +6,22 @@ add_library(rac_core
   src/fault_monitor.cpp
   src/motion_limiter.cpp)
 add_library(rac::core ALIAS rac_core)
+
+# Laptop <-> board protocol and the firmware's logic: also compiled into the ESP32 firmware
+# (protocol/ is an Arduino library), so both ends share one implementation.
+set(RAC_PROTOCOL_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../protocol/src)
+add_library(rac_protocol ${RAC_PROTOCOL_DIR}/rac_protocol.cpp ${RAC_PROTOCOL_DIR}/rac_board.cpp)
+target_include_directories(rac_protocol PUBLIC ${RAC_PROTOCOL_DIR})
+set_target_properties(rac_protocol PROPERTIES POSITION_INDEPENDENT_CODE ON)
+rac_set_warnings(rac_protocol)
+
+# The only C++ that does I/O: serial port, board link, and the fake board for dry runs.
+find_package(Threads REQUIRED)
+add_library(rac_io src/serial_port.cpp src/board_link.cpp src/fake_board.cpp)
+target_include_directories(rac_io PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(rac_io PUBLIC rac_protocol Threads::Threads)
+set_target_properties(rac_io PROPERTIES POSITION_INDEPENDENT_CODE ON)
+rac_set_warnings(rac_io)
 target_include_directories(rac_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(rac_core PUBLIC rac_eigen)
 set_target_properties(rac_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -13,7 +29,7 @@ rac_set_warnings(rac_core)
 
 if(RAC_BUILD_PYTHON)
   pybind11_add_module(_core python/bindings.cpp)
-  target_link_libraries(_core PRIVATE rac_core)
+  target_link_libraries(_core PRIVATE rac_core rac_io)
   install(TARGETS _core LIBRARY DESTINATION robot_assistant)
 endif()
 
@@ -25,8 +41,11 @@ if(RAC_BUILD_TESTS)
     tests/test_robot_state.cpp
     tests/test_fault_monitor.cpp
     tests/test_motion_limiter.cpp
-    tests/test_no_alloc.cpp)
-  target_link_libraries(rac_tests PRIVATE rac_core GTest::gtest_main)
+    tests/test_no_alloc.cpp
+    tests/test_protocol.cpp
+    tests/test_board_logic.cpp
+    tests/test_board_link.cpp)
+  target_link_libraries(rac_tests PRIVATE rac_core rac_io GTest::gtest_main)
   rac_set_warnings(rac_tests)
   include(GoogleTest)
   gtest_discover_tests(rac_tests)

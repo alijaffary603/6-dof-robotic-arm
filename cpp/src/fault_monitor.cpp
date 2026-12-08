@@ -21,6 +21,7 @@ const char* name(std::uint32_t bit) {
     case kOverVoltage: return "over_voltage";
     case kServoError: return "servo_error";
     case kCommandTimeout: return "command_timeout";
+    case kSoftStop: return "soft_stop";
     default: return "unknown";
   }
 }

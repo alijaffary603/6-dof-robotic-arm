@@ -1,6 +1,6 @@
 from .base import ArmInterface
 
-__all__ = ["ArmInterface", "SimArm", "RealArm"]
+__all__ = ["ArmInterface", "Esp32Arm", "SimArm", "RealArm"]
 
 
 def __getattr__(name):
@@ -9,6 +9,10 @@ def __getattr__(name):
         from .sim_arm import SimArm
 
         return SimArm
+    if name == "Esp32Arm":
+        from .esp32_arm import Esp32Arm
+
+        return Esp32Arm
     if name == "RealArm":
         from .real_arm import RealArm
 

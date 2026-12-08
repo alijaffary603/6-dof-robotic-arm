@@ -42,7 +42,8 @@ inline constexpr std::uint32_t kUnderVoltage = 1u << 8;     ///< battery low (or
 inline constexpr std::uint32_t kOverVoltage = 1u << 9;      ///< supply above the servos' rating
 inline constexpr std::uint32_t kServoError = 1u << 10;      ///< the servo flagged an error itself
 inline constexpr std::uint32_t kCommandTimeout = 1u << 11;  ///< commands stopped arriving (set by the caller)
-inline constexpr int kCount = 12;
+inline constexpr std::uint32_t kSoftStop = 1u << 12;        ///< soft-stop button: hold position (set by the caller)
+inline constexpr int kCount = 13;
 const char* name(std::uint32_t bit);
 /// "stale, over_temperature" etc. Allocates: for logs and UIs, not the control loop.
 std::string describe(std::uint32_t mask);
