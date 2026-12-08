@@ -4,6 +4,11 @@ A vision-guided 6-DOF robot arm that hands tools to people: *"hand me the screwd
 It tracks your hand with an iPhone camera, offers the tool handle-first, and keeps a
 hand-written safety shield between every motion command and the motors.
 
+![Our CAD arm in MuJoCo following a hand and backing off when it lunges](docs/media/handover.gif)
+
+*Simulation of our arm (from the team's SolidWorks model): the gripper offers itself level toward the
+hand (skin-colored sphere); when the hand lunges, the safety shield slows and backs the arm off.*
+
 ```
 "Hand me the screwdriver"
         │
@@ -32,6 +37,7 @@ cmake --preset release && cmake --build --preset release && ./build/release/cpp/
 
 python scripts/sim_demo.py --headless      # handover on our CAD arm in simulation, prints metrics
 mjpython scripts/sim_demo.py               # same, in the 3D viewer (macOS needs mjpython)
+python scripts/sim_demo.py --record data/videos/handover.mp4   # save a video (or .gif)
 python -m mujoco.viewer --mjcf=assets/arm/arm.xml   # the raw CAD model with a slider per servo
 
 python scripts/import_arm_model.py --write # after re-exporting the CAD: update robot.yaml from it
