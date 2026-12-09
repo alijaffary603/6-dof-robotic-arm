@@ -5,7 +5,8 @@ add_library(rac_core
   src/robot_state.cpp
   src/fault_monitor.cpp
   src/motion_limiter.cpp
-  src/safety_shield.cpp)
+  src/safety_shield.cpp
+  src/control_core.cpp)
 add_library(rac::core ALIAS rac_core)
 
 # Laptop <-> board protocol and the firmware's logic: also compiled into the ESP32 firmware
@@ -46,7 +47,8 @@ if(RAC_BUILD_TESTS)
     tests/test_protocol.cpp
     tests/test_board_logic.cpp
     tests/test_board_link.cpp
-    tests/test_safety_shield.cpp)
+    tests/test_safety_shield.cpp
+    tests/test_control_core.cpp)
   target_link_libraries(rac_tests PRIVATE rac_core rac_io GTest::gtest_main)
   rac_set_warnings(rac_tests)
   include(GoogleTest)

@@ -12,6 +12,7 @@
 #include <string>
 
 #include "rac/board_link.hpp"
+#include "rac/control_core.hpp"
 #include "rac/fake_board.hpp"
 #include "rac/fault_monitor.hpp"
 #include "rac/ik.hpp"
@@ -41,6 +42,42 @@ rac::JointVector to_vector(const Eigen::Ref<const Eigen::VectorXd>& v, Eigen::In
                           std::to_string(v.size()));
   }
   return rac::JointVector(v);
+}
+
+using VecRef = Eigen::Ref<const Eigen::VectorXd>;
+
+rac::Measurement make_measurement(double stamp, const VecRef& position, const VecRef& velocity, const VecRef& load,
+                                  const VecRef& temperature_c, const VecRef& voltage_v, const VecRef& current_a,
+                                  const std::vector<int>& status, const std::vector<bool>& valid) {
+  const Eigen::Index n = position.size();
+  if (n < 1 || n > rac::kMaxDof) throw py::value_error("bad number of joints");
+  for (const auto* v : {&velocity, &load, &temperature_c, &voltage_v, &current_a}) {
+    if (v->size() != n) throw py::value_error("all per-joint arrays must have the same length");
+  }
+  if (status.size() != static_cast<std::size_t>(n) || valid.size() != static_cast<std::size_t>(n)) {
+    throw py::value_error("status and valid must have one entry per joint");
+  }
+  rac::Measurement m;
+  m.stamp = stamp;
+  m.dof = static_cast<int>(n);
+  for (Eigen::Index i = 0; i < n; ++i) {
+    const auto k = static_cast<std::size_t>(i);
+    m.joints[k] = {position[i], velocity[i], load[i], temperature_c[i], voltage_v[i], current_a[i],
+                   static_cast<std::uint8_t>(status[k]), valid[k]};
+  }
+  return m;
+}
+
+rac::HumanObservation make_human(const std::optional<Eigen::MatrixXd>& points, double timestamp) {
+  rac::HumanObservation h;
+  if (points) {
+    if (points->cols() != 3 || points->rows() > rac::kMaxHumanPoints) {
+      throw py::value_error("human points must be (k, 3) with k <= " + std::to_string(rac::kMaxHumanPoints));
+    }
+    h.points = *points;
+    h.timestamp = timestamp;
+  }
+  return h;
 }
 
 rac::JointVector any_joint_vector(const Eigen::Ref<const Eigen::VectorXd>& v) {
@@ -248,30 +285,14 @@ PYBIND11_MODULE(_core, m) {
            "limits"_a, "lower"_a, "upper"_a)
       .def(
           "check",
-          [](rac::FaultMonitor& self, double stamp, const Eigen::Ref<const Eigen::VectorXd>& position,
-             const Eigen::Ref<const Eigen::VectorXd>& velocity, const Eigen::Ref<const Eigen::VectorXd>& load,
-             const Eigen::Ref<const Eigen::VectorXd>& temperature_c, const Eigen::Ref<const Eigen::VectorXd>& voltage_v,
-             const Eigen::Ref<const Eigen::VectorXd>& current_a, const std::vector<int>& status,
-             const std::vector<bool>& valid, std::optional<Eigen::VectorXd> q_reference, double now) {
-            const Eigen::Index n = position.size();
-            if (n < 1 || n > rac::kMaxDof) throw py::value_error("bad number of joints");
-            for (const auto* v : {&velocity, &load, &temperature_c, &voltage_v, &current_a}) {
-              if (v->size() != n) throw py::value_error("all per-joint arrays must have the same length");
-            }
-            if (status.size() != static_cast<std::size_t>(n) || valid.size() != static_cast<std::size_t>(n)) {
-              throw py::value_error("status and valid must have one entry per joint");
-            }
-            rac::Measurement m;
-            m.stamp = stamp;
-            m.dof = static_cast<int>(n);
-            for (Eigen::Index i = 0; i < n; ++i) {
-              rac::ServoReading& s = m.joints[static_cast<std::size_t>(i)];
-              const auto k = static_cast<std::size_t>(i);
-              s = {position[i], velocity[i], load[i], temperature_c[i], voltage_v[i], current_a[i],
-                   static_cast<std::uint8_t>(status[k]), valid[k]};
-            }
+          [](rac::FaultMonitor& self, double stamp, const VecRef& position, const VecRef& velocity, const VecRef& load,
+             const VecRef& temperature_c, const VecRef& voltage_v, const VecRef& current_a,
+             const std::vector<int>& status, const std::vector<bool>& valid, std::optional<Eigen::VectorXd> q_reference,
+             double now) {
+            const rac::Measurement m =
+                make_measurement(stamp, position, velocity, load, temperature_c, voltage_v, current_a, status, valid);
             rac::JointVector ref;
-            if (q_reference) ref = to_vector(*q_reference, n, "q_reference");
+            if (q_reference) ref = to_vector(*q_reference, position.size(), "q_reference");
             return self.check(m, q_reference ? &ref : nullptr, now);
           },
           "stamp"_a, "position"_a, "velocity"_a, "load"_a, "temperature_c"_a, "voltage_v"_a, "current_a"_a,
@@ -351,15 +372,7 @@ PYBIND11_MODULE(_core, m) {
              std::optional<Eigen::MatrixXd> human_points, double human_timestamp, double now) {
             const rac::JointVector qc = to_joints(self.model(), q_current);
             const rac::JointVector qp = to_joints(self.model(), q_proposed);
-            rac::HumanObservation human;
-            if (human_points) {
-              const Eigen::MatrixXd& hp = *human_points;
-              if (hp.cols() != 3 || hp.rows() > rac::kMaxHumanPoints) {
-                throw py::value_error("human points must be (k, 3) with k <= " + std::to_string(rac::kMaxHumanPoints));
-              }
-              human.points = hp;
-              human.timestamp = human_timestamp;
-            }
+            const rac::HumanObservation human = make_human(human_points, human_timestamp);
             return self.filter(qc, qp, dt, human_points ? &human : nullptr, now);
           },
           "q_current"_a, "q_proposed"_a, "dt"_a, "human_points"_a, "human_timestamp"_a, "now"_a)
@@ -369,6 +382,76 @@ PYBIND11_MODULE(_core, m) {
            })
       .def("speed_limit_at", &rac::SafetyShield::speed_limit_at, "distance"_a)
       .def_property("held_length", &rac::SafetyShield::held_length, &rac::SafetyShield::set_held_length);
+
+  // ---- the whole control tick
+
+  py::class_<rac::BeginResult>(m, "BeginResult")
+      .def_readonly("task_should_propose", &rac::BeginResult::task_should_propose)
+      .def_readonly("before", &rac::BeginResult::before)
+      .def_readonly("after", &rac::BeginResult::after)
+      .def_readonly("report", &rac::BeginResult::report)
+      .def_readonly("fault_mask", &rac::BeginResult::fault_mask)
+      .def_property_readonly("refused", [](const rac::BeginResult& r) {
+        std::vector<std::pair<rac::RobotEvent, rac::RobotState>> out;
+        for (int i = 0; i < r.refused_count; ++i) {
+          const auto& x = r.refused[static_cast<std::size_t>(i)];
+          out.emplace_back(x.event, x.state);
+        }
+        return out;
+      });
+
+  py::class_<rac::CoreOutput>(m, "CoreOutput")
+      .def_property_readonly("q_command", [](const rac::CoreOutput& o) { return Eigen::VectorXd(o.q_command); })
+      .def_readonly("torque", &rac::CoreOutput::torque)
+      .def_readonly("state", &rac::CoreOutput::state)
+      .def_property_readonly("shield", [](const rac::CoreOutput& o) -> py::object {
+        return o.shield_ran ? py::cast(o.shield) : py::none();
+      });
+
+  py::class_<rac::ControlCore>(m, "ControlCore")
+      .def(py::init([](const rac::ArmModel& model, double dt, const VecRef& vmax, const VecRef& amax,
+                       const VecRef& jmax, const rac::FaultLimits& faults, const rac::ShieldConfig& shield) {
+             rac::CoreConfig c;
+             c.dt = dt;
+             c.max_velocity = to_vector(vmax, model.dof(), "max_velocity");
+             c.max_acceleration = to_vector(amax, model.dof(), "max_acceleration");
+             c.max_jerk = to_vector(jmax, model.dof(), "max_jerk");
+             c.faults = faults;
+             c.shield = shield;
+             return std::make_unique<rac::ControlCore>(model, c);
+           }),
+           "model"_a, "dt"_a, "max_velocity"_a, "max_acceleration"_a, "max_jerk"_a, "faults"_a, "shield"_a)
+      .def("request", &rac::ControlCore::request, "event"_a)
+      .def(
+          "begin",
+          [](rac::ControlCore& self, double now, double stamp, const VecRef& position, const VecRef& velocity,
+             const VecRef& load, const VecRef& temperature_c, const VecRef& voltage_v, const VecRef& current_a,
+             const std::vector<int>& status, const std::vector<bool>& valid, std::uint32_t extra_faults,
+             bool torque_on, bool estop) {
+            const rac::Measurement m =
+                make_measurement(stamp, position, velocity, load, temperature_c, voltage_v, current_a, status, valid);
+            return self.begin(now, m, extra_faults, torque_on, estop);
+          },
+          "now"_a, "stamp"_a, "position"_a, "velocity"_a, "load"_a, "temperature_c"_a, "voltage_v"_a, "current_a"_a,
+          "status"_a, "valid"_a, "extra_faults"_a, "torque_on"_a, "estop"_a)
+      .def(
+          "finish",
+          [](rac::ControlCore& self, std::optional<Eigen::VectorXd> q_target,
+             std::optional<Eigen::MatrixXd> human_points, double human_timestamp, double now, double held_length) {
+            rac::JointVector target;
+            if (q_target) target = to_vector(*q_target, self.config().max_velocity.size(), "q_target");
+            const rac::HumanObservation human = make_human(human_points, human_timestamp);
+            return self.finish(q_target ? &target : nullptr, human_points ? &human : nullptr, now, held_length);
+          },
+          "q_target"_a, "human_points"_a, "human_timestamp"_a, "now"_a, "held_length"_a)
+      .def_property_readonly("state", &rac::ControlCore::state)
+      .def_property_readonly("state_machine", &rac::ControlCore::state_machine, py::return_value_policy::reference_internal)
+      .def_property_readonly("shield", &rac::ControlCore::shield, py::return_value_policy::reference_internal)
+      .def_property_readonly("reference", [](const rac::ControlCore& c) -> py::object {
+        return c.has_reference() ? py::cast(Eigen::VectorXd(c.reference())) : py::none();
+      })
+      .def_property_readonly("limiter_velocity",
+                             [](const rac::ControlCore& c) { return Eigen::VectorXd(c.limiter().velocity()); });
 
   // ---- Stage 5: laptop <-> board link, and a fake board for running it without hardware
 

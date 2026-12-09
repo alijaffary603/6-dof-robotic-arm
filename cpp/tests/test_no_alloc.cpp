@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <new>
 
+#include "rac/control_core.hpp"
 #include "rac/fault_monitor.hpp"
 #include "rac/ik.hpp"
 #include "rac/motion_limiter.hpp"
@@ -101,6 +102,40 @@ TEST(NoAllocation, ControlLoopBuildingBlocks) {
     (void)J;
   }
   EXPECT_EQ(guard.count(), 0) << "heap allocations inside the control loop";
+}
+
+TEST(NoAllocation, WholeControlTick) {
+  const ArmModel arm = test::placeholder_arm();
+  CoreConfig cfg;
+  cfg.max_velocity = JointVector::Constant(6, 1.5);
+  cfg.max_acceleration = JointVector::Constant(6, 6.0);
+  cfg.max_jerk = JointVector::Constant(6, 60.0);
+  cfg.shield.sweep_checks = 3;
+  ControlCore core(arm, cfg);
+  Measurement m;
+  m.dof = 6;
+  for (auto& s : m.joints) {
+    s.valid = true;
+    s.voltage_v = 12.0;
+  }
+  JointVector q = test::home(), target = q;
+  target[0] += 0.5;
+  HumanObservation person;
+  person.points.resize(1, 3);
+  person.points << 0.4, 0.2, 0.3;
+  core.request(RobotEvent::kEnable);
+  core.request(RobotEvent::kStart);
+
+  CountAllocations guard;
+  for (int tick = 0; tick < 100; ++tick) {
+    const double now = 0.02 * tick;
+    m.stamp = now;
+    person.timestamp = now;
+    for (int i = 0; i < 6; ++i) m.joints[static_cast<std::size_t>(i)].position = q[i];
+    const BeginResult b = core.begin(now, m, 0, true, false);
+    q = core.finish(b.task_should_propose ? &target : nullptr, &person, now, 0.1).q_command;
+  }
+  EXPECT_EQ(guard.count(), 0) << "heap allocations inside ControlCore::begin/finish";
 }
 
 }  // namespace

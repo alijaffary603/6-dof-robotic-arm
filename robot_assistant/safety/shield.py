@@ -53,19 +53,24 @@ class ShieldDecision:
     speed_limit: float = 0.0  # m/s that applied this step
 
 
+def shield_config(cfg: SafetyConfig, max_joint_speed: float) -> _core.ShieldConfig:
+    c = _core.ShieldConfig()
+    c.stop_distance, c.slow_distance = cfg.stop_distance, cfg.slow_distance
+    c.max_speed, c.min_speed, c.blind_speed = cfg.max_speed, cfg.min_speed, cfg.blind_speed
+    c.perception_timeout, c.joint_limit_margin = cfg.perception_timeout, float(np.radians(cfg.joint_limit_margin_deg))
+    c.min_z, c.max_radius, c.max_joint_speed = cfg.min_z, cfg.max_radius, max_joint_speed
+    c.sweep_checks, c.person_radius, c.person_speed = cfg.sweep_checks, cfg.person_radius, cfg.person_speed
+    return c
+
+
 class SafetyShield:
-    def __init__(self, chain: ArmChain, cfg: SafetyConfig, max_joint_speed: float):
+    def __init__(self, chain: ArmChain, cfg: SafetyConfig, max_joint_speed: float, _cpp=None):
+        """_cpp: wrap an existing C++ shield (e.g. the one inside rac::ControlCore) instead of making one."""
         self.chain = chain
         self.cfg = cfg
         self.max_joint_speed = max_joint_speed  # rad/s
         self.margin = np.radians(cfg.joint_limit_margin_deg)
-        c = _core.ShieldConfig()
-        c.stop_distance, c.slow_distance = cfg.stop_distance, cfg.slow_distance
-        c.max_speed, c.min_speed, c.blind_speed = cfg.max_speed, cfg.min_speed, cfg.blind_speed
-        c.perception_timeout, c.joint_limit_margin = cfg.perception_timeout, self.margin
-        c.min_z, c.max_radius, c.max_joint_speed = cfg.min_z, cfg.max_radius, max_joint_speed
-        c.sweep_checks, c.person_radius, c.person_speed = cfg.sweep_checks, cfg.person_radius, cfg.person_speed
-        self._shield = _core.SafetyShield(chain._model, c)
+        self._shield = _cpp if _cpp is not None else _core.SafetyShield(chain._model, shield_config(cfg, max_joint_speed))
         self.steps = 0
         self.interventions = 0
         self.reason_counts: Counter[str] = Counter()

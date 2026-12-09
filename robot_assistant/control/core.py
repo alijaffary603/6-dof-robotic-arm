@@ -13,8 +13,9 @@ Every tick:
      If it changes the command, the limiter is re-synced to what was actually sent.
 
 It does no I/O and reads no clock: the caller passes `now`. That's what lets the simulator, the real
-arm and a log replay all drive the exact same code. The shield is still Python; once Stage 3 ports it
-to C++, this whole update moves to C++ as rac::ControlCore.
+arm and a log replay all drive the exact same code. Steps 1, 2, 4 and 5 run in C++ (rac::ControlCore,
+cpp/src/control_core.cpp: begin() before the task, finish() after it); this class adds the Python task
+in between and turns the results into Python objects.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from .. import _core
 from ..config import RobotConfig
 from ..kinematics import ArmChain
 from ..safety import HumanObservation, SafetyShield, ShieldDecision
+from ..safety.shield import shield_config
 from ..skills import Proposal
 
 RobotState = _core.RobotState
@@ -116,93 +118,42 @@ class ControlCore:
     def __init__(self, cfg: RobotConfig, chain: ArmChain, task: Task, dt: float):
         self.cfg, self.chain, self.task, self.dt = cfg, chain, task, dt
         n = len(cfg.joints)
-        self.shield = SafetyShield(chain, cfg.safety, cfg.max_joint_speed)
-        self.amax = np.full(n, np.radians(cfg.motion.max_acceleration_dps2))
-        self.jmax = np.full(n, np.radians(cfg.motion.max_jerk_dps3))
-        self.limiter = _core.MotionLimiter(np.full(n, cfg.max_joint_speed), self.amax, self.jmax)
-        self.monitor = _core.FaultMonitor(fault_limits(cfg), chain.lower, chain.upper)
-        self.sm = _core.StateMachine()
-        self.q_ref: np.ndarray | None = None
-        self._rest: np.ndarray | None = None  # where we're coming to rest (set once per stop)
-        self._requests: list[RobotEvent] = []
+        amax = np.full(n, np.radians(cfg.motion.max_acceleration_dps2))
+        jmax = np.full(n, np.radians(cfg.motion.max_jerk_dps3))
+        self._core = _core.ControlCore(chain._model, dt, np.full(n, cfg.max_joint_speed), amax, jmax,
+                                       fault_limits(cfg), shield_config(cfg.safety, cfg.max_joint_speed))
+        # Python views of the C++ core's own shield and state machine (same objects, not copies).
+        self.shield = SafetyShield(chain, cfg.safety, cfg.max_joint_speed, _cpp=self._core.shield)
+        self.sm = self._core.state_machine
 
     @property
     def state(self) -> RobotState:
-        return self.sm.state
+        return self._core.state
+
+    @property
+    def q_ref(self) -> np.ndarray | None:
+        """The joint reference: the last command sent (None before the first measurement)."""
+        return self._core.reference
 
     def request(self, event: RobotEvent) -> None:
         """Operator command (enable, start, hold, ...). Applied at the start of the next update()."""
-        self._requests.append(event)
+        if not self._core.request(event):
+            raise RuntimeError("too many queued requests")
 
     def update(self, now: float, meas: ArmMeasurement, human: HumanObservation | None) -> ControlOutput:
-        events: list[str] = []
-        before = self.sm.state
-
-        # 1-2. Faults, e-stop input and operator requests -> state.
-        tracking_ref = self.q_ref if (meas.torque_on and self.sm.torque_wanted and self.q_ref is not None) else None
-        report = self.monitor.check(meas.stamp, meas.position, meas.velocity, meas.load, meas.temperature_c,
-                                    meas.voltage_v, meas.current_a, meas.status, meas.valid, tracking_ref, now)
-        if meas.estop and self.sm.state != RobotState.ESTOP:
-            self.sm.handle(RobotEvent.ESTOP_PRESSED)
-        elif not meas.estop and self.sm.state == RobotState.ESTOP:
-            self.sm.handle(RobotEvent.ESTOP_RELEASED)
-        self.sm.set_faults(report.mask | meas.extra_faults)
-        self._finish_enabling(meas)
-        for event in self._requests:
-            if not self.sm.handle(event):
-                events.append(f"refused {event} in {self.sm.state}")
-            self._finish_enabling(meas)
-        self._requests.clear()
-        if self.sm.state != before:
-            mask = report.mask | meas.extra_faults
-            events.append(f"{before} -> {self.sm.state}" + (f" ({_core.fault.describe(mask)})" if mask else ""))
-
-        # Torque off (or about to be): the reference follows the arm, so enabling never jumps.
-        if not self.sm.torque_wanted or not meas.torque_on or self.q_ref is None:
-            if meas.complete:
-                self._sync_to(meas.position)
-            q = self.q_ref if self.q_ref is not None else meas.position
-            return ControlOutput(q.copy(), self.sm.torque_wanted, self.sm.state, report, events=events)
-
-        # 3. Task proposal (Active only). Otherwise come to rest; on a fault, stop right here.
-        proposal = None
-        if self.sm.state == RobotState.FAULT:
-            self.limiter.sync(self.q_ref, np.zeros_like(self.q_ref))
-            self._rest = self.q_ref.copy()
-            target = self._rest
-        elif self.sm.motion_allowed and (proposal := self.task.propose(self.q_ref, human, now, meas)) is not None:
-            self._rest = None
-            target = proposal.q_target
-        else:
-            if self._rest is None:
-                self._rest = self._rest_target()
-            target = self._rest
-
-        # 4-5. Smooth, then verify the exact command that will be sent (including a held tool).
-        self.shield.held_length = float(getattr(self.task, "held_length", 0.0))
-        # Targets inside the shield's joint-limit margin, so the limiter plans its stop there
-        # (otherwise the shield would clamp the command abruptly at the limit).
-        q_smooth = self.limiter.step(self.chain.clamp(target, self.shield.margin), self.dt)
-        decision = self.shield.filter(self.q_ref, q_smooth, self.dt, human, now)
-        if not np.allclose(decision.q, q_smooth, atol=1e-12):
-            self.limiter.sync(decision.q, (decision.q - self.q_ref) / self.dt)
-        self.q_ref = decision.q.copy()
-        return ControlOutput(self.q_ref.copy(), True, self.sm.state, report, decision, proposal, events)
-
-    def _finish_enabling(self, meas: ArmMeasurement) -> None:
-        """Enabling -> Ready once the servos report torque on and every joint answered."""
-        if self.sm.state == RobotState.ENABLING and meas.torque_on and meas.complete:
-            self._sync_to(meas.position)  # start holding exactly where the arm is: no jump
-            self.sm.handle(RobotEvent.ENABLED)
-
-    def _sync_to(self, q: np.ndarray) -> None:
-        self.q_ref = np.asarray(q, dtype=float).copy()
-        self.limiter.reset(self.q_ref)
-        self._rest = None
-
-    def _rest_target(self) -> np.ndarray:
-        """Where the joints come to rest if they brake from here: a smooth stop instead of a jolt.
-
-        Computed once when a stop begins; recomputing every tick would make it recede as we approach."""
-        v = self.limiter.velocity
-        return self.limiter.position + v * np.abs(v) / (2.0 * self.amax) + v * self.amax / (2.0 * self.jmax)
+        b = self._core.begin(now, meas.stamp, meas.position, meas.velocity, meas.load, meas.temperature_c,
+                             meas.voltage_v, meas.current_a, meas.status, meas.valid, meas.extra_faults,
+                             meas.torque_on, meas.estop)
+        events = [f"refused {e} in {s}" for e, s in b.refused]
+        if b.after != b.before:
+            events.append(f"{b.before} -> {b.after}"
+                          + (f" ({_core.fault.describe(b.fault_mask)})" if b.fault_mask else ""))
+        proposal = self.task.propose(self._core.reference, human, now, meas) if b.task_should_propose else None
+        out = self._core.finish(None if proposal is None else proposal.q_target,
+                                None if human is None else human.points, 0.0 if human is None else human.timestamp,
+                                now, float(getattr(self.task, "held_length", 0.0)))
+        shield = None
+        if out.shield is not None:
+            d = out.shield
+            shield = ShieldDecision(np.asarray(d.q), d.intervened, list(d.reasons), d.min_distance, d.speed_limit)
+        return ControlOutput(np.asarray(out.q_command), out.torque, out.state, b.report, shield, proposal, events)
