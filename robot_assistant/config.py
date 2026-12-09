@@ -132,6 +132,7 @@ class FaultConfig:
     max_plausible_speed_dps: float = 600.0  # faster than this between readings is a glitch
     range_margin_deg: float = 10.0  # beyond a joint limit before a reading is implausible
     max_tracking_error_deg: float = 10.0
+    tracking_delay: float = 0.0  # s from command to seeing it measured; tracking compares like with like
     max_temperature_c: float = 65.0
     max_current_a: float = 2.0
     min_voltage: float = 10.5  # 3.5 V per cell on the 3S LiPo

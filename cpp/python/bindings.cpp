@@ -410,9 +410,11 @@ PYBIND11_MODULE(_core, m) {
 
   py::class_<rac::ControlCore>(m, "ControlCore")
       .def(py::init([](const rac::ArmModel& model, double dt, const VecRef& vmax, const VecRef& amax,
-                       const VecRef& jmax, const rac::FaultLimits& faults, const rac::ShieldConfig& shield) {
+                       const VecRef& jmax, const rac::FaultLimits& faults, const rac::ShieldConfig& shield,
+                       double tracking_delay) {
              rac::CoreConfig c;
              c.dt = dt;
+             c.tracking_delay = tracking_delay;
              c.max_velocity = to_vector(vmax, model.dof(), "max_velocity");
              c.max_acceleration = to_vector(amax, model.dof(), "max_acceleration");
              c.max_jerk = to_vector(jmax, model.dof(), "max_jerk");
@@ -420,7 +422,8 @@ PYBIND11_MODULE(_core, m) {
              c.shield = shield;
              return std::make_unique<rac::ControlCore>(model, c);
            }),
-           "model"_a, "dt"_a, "max_velocity"_a, "max_acceleration"_a, "max_jerk"_a, "faults"_a, "shield"_a)
+           "model"_a, "dt"_a, "max_velocity"_a, "max_acceleration"_a, "max_jerk"_a, "faults"_a, "shield"_a,
+           "tracking_delay"_a = 0.0)
       .def("request", &rac::ControlCore::request, "event"_a)
       .def(
           "begin",

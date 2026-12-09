@@ -121,7 +121,8 @@ class ControlCore:
         amax = np.full(n, np.radians(cfg.motion.max_acceleration_dps2))
         jmax = np.full(n, np.radians(cfg.motion.max_jerk_dps3))
         self._core = _core.ControlCore(chain._model, dt, np.full(n, cfg.max_joint_speed), amax, jmax,
-                                       fault_limits(cfg), shield_config(cfg.safety, cfg.max_joint_speed))
+                                       fault_limits(cfg), shield_config(cfg.safety, cfg.max_joint_speed),
+                                       cfg.faults.tracking_delay)
         # Python views of the C++ core's own shield and state machine (same objects, not copies).
         self.shield = SafetyShield(chain, cfg.safety, cfg.max_joint_speed, _cpp=self._core.shield)
         self.sm = self._core.state_machine

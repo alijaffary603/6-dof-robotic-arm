@@ -1,5 +1,6 @@
 #include "rac/control_core.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace rac {
@@ -46,6 +47,21 @@ void ControlCore::sync_to(const JointVector& q) {
   has_ref_ = true;
   limiter_.reset(q);
   has_rest_ = false;
+  history_count_ = 0;  // a new starting point: older references no longer apply
+  remember_reference();
+}
+
+void ControlCore::remember_reference() {
+  history_head_ = (history_head_ + 1) % kRefHistory;
+  ref_history_[static_cast<std::size_t>(history_head_)] = q_ref_;
+  history_count_ = std::min(history_count_ + 1, kRefHistory);
+}
+
+const JointVector* ControlCore::delayed_reference() const {
+  if (history_count_ == 0) return nullptr;
+  const int want = static_cast<int>(std::lround(cfg_.tracking_delay / cfg_.dt));
+  const int back = std::min(want, history_count_ - 1);
+  return &ref_history_[static_cast<std::size_t>((history_head_ - back + kRefHistory) % kRefHistory)];
 }
 
 void ControlCore::finish_enabling(const Measurement& m, bool torque_on) {
@@ -69,7 +85,7 @@ BeginResult ControlCore::begin(double now, const Measurement& m, std::uint32_t e
                                bool estop) {
   BeginResult r;
   r.before = sm_.state();
-  const JointVector* tracking = (torque_on && sm_.torque_wanted() && has_ref_) ? &q_ref_ : nullptr;
+  const JointVector* tracking = (torque_on && sm_.torque_wanted() && has_ref_) ? delayed_reference() : nullptr;
   r.report = monitor_.check(m, tracking, now);
   if (estop && sm_.state() != RobotState::kEStop) {
     sm_.handle(RobotEvent::kEStopPressed);
@@ -135,6 +151,7 @@ CoreOutput ControlCore::finish(const JointVector* q_target, const HumanObservati
     limiter_.sync(out.shield.q, (out.shield.q - q_ref_) / cfg_.dt);  // continue from what was really sent
   }
   q_ref_ = out.shield.q;
+  remember_reference();
   out.q_command = q_ref_;
   out.torque = true;
   return out;

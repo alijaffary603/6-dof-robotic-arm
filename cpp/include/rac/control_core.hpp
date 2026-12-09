@@ -25,6 +25,10 @@ struct CoreConfig {
   JointVector max_velocity, max_acceleration, max_jerk;
   FaultLimits faults;
   ShieldConfig shield;
+  /// s between sending a command and seeing its effect in a measurement (command + measurement latency).
+  /// The tracking check compares each measurement with the reference from that long ago, not with the
+  /// newest one: otherwise ordinary latency at speed looks like a blocked arm.
+  double tracking_delay = 0.0;
 };
 
 struct Refusal {
@@ -91,6 +95,11 @@ class ControlCore {
   JointVector q_ref_, rest_, last_measured_;
   bool has_ref_ = false, has_rest_ = false, have_measured_ = false;
   bool torque_path_ = false;  ///< decided in begin(), used by finish()
+  static constexpr int kRefHistory = 32;  ///< ticks of past references kept for the tracking check
+  std::array<JointVector, kRefHistory> ref_history_{};
+  int history_count_ = 0, history_head_ = 0;
+  void remember_reference();
+  const JointVector* delayed_reference() const;
   std::array<RobotEvent, kMaxRequests> requests_{};
   int request_count_ = 0;
 };
