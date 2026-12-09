@@ -33,9 +33,9 @@ cd ~/robot_assistant
 source .venv/bin/activate          # Python 3.11 environment, already set up
 
 pip install -e ".[dev]" --no-build-isolation   # (re)builds the C++ core into robot_assistant._core
-python -m pytest                   # 120 tests (unit, CAD-arm sim, real-hardware path vs a fake board)
+python -m pytest                   # 134 tests (unit, CAD-arm sim, real-hardware path vs a fake board)
 
-cmake --preset debug && cmake --build --preset debug && ctest --preset debug   # 85 C++ tests
+cmake --preset debug && cmake --build --preset debug && ctest --preset debug   # 100 C++ tests
 cmake --preset asan  && cmake --build --preset asan  && ctest --preset asan    # same, under ASan + UBSan
 cmake --preset release && cmake --build --preset release && ./build/release/cpp/rac_bench
 
@@ -51,6 +51,8 @@ python scripts/run_arm.py                  # control core + sim arm + simulated 
 python scripts/run_arm.py --task handover --auto        # the whole handover: rack -> person -> home (sim)
 python scripts/run_arm.py --task keyboard --hand none   # drive the arm yourself (w/s a/d r/f, m, 1-5, +/-, o/c)
 python scripts/run_arm.py --arm fake       # the real-hardware code path against a simulated board
+python scripts/evaluate.py                 # a controller on 100 seeded eval scenarios (realistic sim)
+python scripts/run_arm.py --auto --seconds 10 --log data/logs/run.jsonl && python scripts/replay.py data/logs/run.jsonl
 python scripts/run_arm.py --arm real --hand camera   # the real arm following your hand (see bring-up below)
 
 python scripts/list_cameras.py             # find your iPhone's camera index
@@ -73,15 +75,15 @@ streaming app and pass its URL: `--camera http://<phone-ip>:<port>/video`.
 |---|---|
 | `config/robot.yaml` | **Single source of truth** for arm geometry, limits, safety settings. Joint geometry is generated from the CAD model; tests fail if they drift apart. |
 | `assets/arm/` | The arm's MuJoCo model exported from our SolidWorks assembly (meshes + inertias). Read-only input. |
-| `cpp/` | **C++20 robotics core** (`rac`): FK, Jacobian, DLS IK, robot state machine, fault monitor, jerk-limited motion limiter (allocation-free, proven by a test), plus the only I/O code: serial port, board link, fake board. GoogleTest, ASan/UBSan/TSan, benchmark. Exposed to Python as `robot_assistant._core` via pybind11. |
+| `cpp/` | **C++20 robotics core** (`rac`): FK, Jacobian, DLS IK, safety shield, robot state machine, fault monitor, jerk-limited motion limiter, and the whole control tick, all allocation-free (proven by a test). Plus the only I/O code: serial port, board link, fake board. GoogleTest, ASan/UBSan/TSan, benchmark. Exposed to Python as `robot_assistant._core` via pybind11. |
 | `protocol/` | **Laptop ↔ board protocol and the firmware's rules**, compiled into both the ESP32 firmware and the laptop. See [docs/protocol.md](docs/protocol.md). |
-| `robot_assistant/control/` | `ControlCore`: one control tick shared by sim, hardware and replay. |
+| `robot_assistant/control/` | `ControlCore` (the C++ control tick plus the Python task between its two halves), session logs and bit-exact replay. |
 | `robot_assistant/kinematics/` | Thin Python wrappers over the C++ core (unchanged API). |
 | `docs/` | [Audit](docs/audit.md), [architecture and staged plan](docs/architecture.md), [hardware](docs/hardware.md), [protocol](docs/protocol.md), [perception](docs/perception.md). |
-| `robot_assistant/sim/` | `cad_model.py` loads the CAD arm, adds our tool point, markers and servo settings, and derives the kinematics from it. `mjcf.py` generates a simple model for configs without CAD (the unit-test arm). |
+| `robot_assistant/sim/` | The CAD arm in MuJoCo (`cad_model.py`), realistic servos and camera (`realism.py`), seeded train/eval scenarios (`scenarios.py`), and the simulated tool and person for handovers (`handover_world.py`). |
 | `robot_assistant/hardware/` | `ArmInterface` with `SimArm` (MuJoCo) and `Esp32Arm` (the real arm via the ESP32), plus the firmware settings generated from robot.yaml. Controllers can't tell them apart. (`RealArm` is the legacy PWM driver.) |
 | `robot_assistant/safety/shield.py` | Safety shield: joint limits, workspace, stop zone, distance-based closing-speed limit, blind-mode crawl. |
-| `robot_assistant/skills/handover.py` | Scripted handover baseline + joint reference tracker with fault detection. |
+| `robot_assistant/skills/` | `handover_task.py`: the full handover (rack → offer → grab detection → release → home). `handover.py`: follow-the-hand baseline. `teleop.py`: keyboard driving. |
 | `robot_assistant/perception/` | Threaded camera, hand tracking + open/closed palm, palm position in the robot frame from one calibrated camera, One Euro smoothing, stereo triangulation. |
 | `firmware/` | `arm_firmware` (the arm), `st3215_set_id`, `st3215_bringup`; legacy PCA9685 firmware (do not flash). See [firmware/README.md](firmware/README.md). |
 | `scripts/` | Demos and tools. |
@@ -89,15 +91,15 @@ streaming app and pass its URL: `--camera http://<phone-ip>:<port>/video`.
 
 ## Current results (simulation, our CAD arm)
 
-From `python scripts/sim_demo.py --headless`:
+| What | Result |
+|---|---|
+| Follow a smoothly moving hand (perfect sim) | 0.5 cm mean error, within 2 cm 100% of the time |
+| 100 seeded eval scenarios, realistic sim (latency, backlash, friction, noise, camera lag and drops) | 4.9 cm mean error, 0 faults |
+| Full handover: rack → person → home | 12.6 s, no faults; lets go only when the person pulls on the handle |
+| Control tick (C++ core + Python task), measured in the runner | mean 0.21 ms, p99 0.34 ms (budget 20 ms) |
 
-| Scenario | Tracking error (mean) | Within 2 cm | Safety stops |
-|---|---|---|---|
-| Hand moving smoothly, 44 cm out | 0.5 cm | 100% | 0 |
-| Hand lunging at the robot every 6 s | 1.9 cm | 73% | arm backs off during each lunge |
-
-The controller takes about 0.08 ms per tick (budget 20 ms at 50 Hz), and hand tracking about 6 ms per
-720p frame on an M4. Masses and servo stiffness in the sim are still estimates (see `docs/hardware.md`).
+Masses, servo stiffness and every realism parameter are still estimates (labeled in `sim/realism.py`). None of
+this has run on the real arm yet.
 
 ## Design decisions worth knowing
 

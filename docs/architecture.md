@@ -126,30 +126,39 @@ fixture (`tests/fixtures/placeholder_arm.yaml`), because those tests check logic
 | Earlier tests still pass | ✅ |
 | *Not done:* adaptive IK damping from `min_singular_value` | moved to Stage 3 |
 
-### Stage 3: safety shield v2 (C++)
-- Geometry: capsules for links, gripper and **held object** (from config). The person is a set of
-  spheres (palm, fingertips, wrist) whose radius grows with tracking uncertainty.
-- **Swept-motion check:** bound the motion between ticks (capsule sweep, conservative).
-- **Latency-aware separation:** protective distance =
-  v_human · (T_perception + T_reaction + T_stop) + v_robot · T_reaction + S_stop + C_uncertainty.
-  Every term comes from config, and each value is marked measured or assumed.
-- Stale or low-confidence tracking during interaction → controlled stop (Holding), not crawl.
-- Python `SafetyShield` becomes a wrapper. Every existing shield test must pass against C++.
+### Stage 3: safety shield in C++, and the whole control tick in C++ ✅ done (v2 values to tune on hardware)
+- `rac::SafetyShield`: ported rule for rule from the Python shield (kept as the oracle). 3,000 random cases on each
+  arm give identical commands within 1e-12 and the same reasons.
+- v2 additions: a **held object** (the handle's middle and end are checked like arm points), **sweep checks**
+  (poses between ticks are verified, on for the real arm), and **person spheres that grow with the observation's
+  age** (`person_radius`, `person_speed`, off until tracking latency is measured).
+- `rac::ControlCore`: faults → states → requests → limiter → shield in C++, split into begin()/finish() so the task
+  can stay in Python. The tracking check compares each measurement with the reference from `tracking_delay` ago.
+  The Python ControlCore is a wrapper with the same API.
 
-**Acceptance:** old and new shield tests pass on C++; a swept-collision test with a deliberately
-late tick; a held-object test; a latency test (person approaching at the maximum assumed speed is
-never closer than the stop distance once latency is accounted for); a "stale during handover →
-Holding" test. No compliance claims.
+| Acceptance criterion | Result |
+|---|---|
+| Old shield tests pass on C++ | ✅ all of them, unchanged, plus a 3,000-case parity test per arm |
+| Swept-motion test with a deliberately big step | ✅ a swing that's clear at both ends but passes 6 cm from a person in the middle is refused |
+| Held-object test | ✅ C++ and the full handover (the arm never moves the handle closer inside the stop zone) |
+| No allocation in a whole control tick | ✅ begin() + finish() with sweep checks, held object and a person: 0 allocations |
+| *Not done:* capsule (swept-volume) geometry instead of points | open; points plus link midpoints plus sweep checks for now |
+| *Not done:* stale tracking during a handover → Holding instead of crawl | open (the handover task holds while nobody is seen, but not through the state machine) |
+| *Not done:* adaptive IK damping from `min_singular_value` | open |
 
-### Stage 4: realistic simulation + scenario harness
-- Servo model: command latency, velocity and torque limits, deadband/backlash, Coulomb + viscous
-  friction, 0.088° encoder quantization, measurement noise.
-- Bus/USB latency and jitter, dropped packets. Camera latency, dropped frames and noise. Payload variation.
-- Every parameter in config carries `source: measured | datasheet | assumed`.
-- A seeded scenario runner, with separate **training** and **evaluation** hand trajectories.
+### Stage 4: realistic simulation + scenario harness ✅ done (parameters assumed until measured)
+- `RealisticSimArm`: command and measurement latency, backlash, friction, damping, encoder quantization, noise.
+  `CameraModel`: camera latency, dropped frames, noise. Every parameter labeled datasheet / assumed.
+- Seeded scenarios with separate train and eval seed ranges and distributions (eval is harder).
+  `scripts/evaluate.py` runs a controller on all 100 eval scenarios in about 12 s.
+- Baseline (reactive follow, realistic sim): mean tracking error 4.9 cm, 0 faults over 100 scenarios.
 
-**Acceptance:** same seed → bit-identical metrics on repeat runs; every physical parameter
-labeled; a documented calibration procedure (servo step-response test once hardware arrives).
+| Acceptance criterion | Result |
+|---|---|
+| Same seed → bit-identical metrics | ✅ |
+| Every physical parameter labeled | ✅ (test) |
+| No false faults under noise and latency | ✅ all 100 eval scenarios. The first run found one, fixed by `tracking_delay`. |
+| Calibration procedure for the servo model | ⏳ step-response tests once the arm runs |
 
 ### Stage 5: hardware path (ESP32 firmware + protocol + client) ✅ software done, ⏳ not yet run on hardware
 - Protocol ([docs/protocol.md](protocol.md)): COBS, CRC-16, sequence numbers, version field. One implementation shared
@@ -188,9 +197,13 @@ synthetic or the live camera hand. It reports compute p99 and tick lateness on e
 **Acceptance:** TSan clean; jitter statistics reported (soft real-time); all baselines evaluated on
 identical seeded evaluation scenarios that are disjoint from training.
 
-### Stage 7: infrastructure (parts can start as soon as the repo is on GitHub)
-GitHub Actions (C++ build + tests + sanitizers, Python tests, firmware compile), structured
-logging, session recording and replay, Rerun visualization.
+### Stage 7: infrastructure (partly done)
+- ✅ Session recording and **bit-exact replay** (`control/log.py`, `run_arm.py --log`, `scripts/replay.py`): a recorded
+  session must reproduce every command, so it doubles as a regression test.
+- ✅ Recorded simulation videos (`scripts/record_sims.py`), including the full handover.
+- ⏳ GitHub Actions (C++ build, tests and sanitizers; Python tests; firmware compile): blocked on the `workflow` token
+  scope.
+- ⏳ Rerun visualization.
 
 ### Stage 8: reinforcement learning, only after Stages 2–6.
 
