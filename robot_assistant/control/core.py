@@ -115,8 +115,10 @@ def fault_limits(cfg: RobotConfig) -> _core.FaultLimits:
 
 
 class ControlCore:
-    def __init__(self, cfg: RobotConfig, chain: ArmChain, task: Task, dt: float):
-        self.cfg, self.chain, self.task, self.dt = cfg, chain, task, dt
+    def __init__(self, cfg: RobotConfig, chain: ArmChain, task: Task, dt: float, log=None):
+        """log: a control.log.SessionLog to record every tick (for replay and debugging)."""
+        self.cfg, self.chain, self.task, self.dt, self.log = cfg, chain, task, dt, log
+        self._requested: list[RobotEvent] = []
         n = len(cfg.joints)
         amax = np.full(n, np.radians(cfg.motion.max_acceleration_dps2))
         jmax = np.full(n, np.radians(cfg.motion.max_jerk_dps3))
@@ -140,6 +142,7 @@ class ControlCore:
         """Operator command (enable, start, hold, ...). Applied at the start of the next update()."""
         if not self._core.request(event):
             raise RuntimeError("too many queued requests")
+        self._requested.append(event)
 
     def update(self, now: float, meas: ArmMeasurement, human: HumanObservation | None) -> ControlOutput:
         b = self._core.begin(now, meas.stamp, meas.position, meas.velocity, meas.load, meas.temperature_c,
@@ -150,11 +153,16 @@ class ControlCore:
             events.append(f"{b.before} -> {b.after}"
                           + (f" ({_core.fault.describe(b.fault_mask)})" if b.fault_mask else ""))
         proposal = self.task.propose(self._core.reference, human, now, meas) if b.task_should_propose else None
+        held = float(getattr(self.task, "held_length", 0.0))
         out = self._core.finish(None if proposal is None else proposal.q_target,
                                 None if human is None else human.points, 0.0 if human is None else human.timestamp,
-                                now, float(getattr(self.task, "held_length", 0.0)))
+                                now, held)
         shield = None
         if out.shield is not None:
             d = out.shield
             shield = ShieldDecision(np.asarray(d.q), d.intervened, list(d.reasons), d.min_distance, d.speed_limit)
-        return ControlOutput(np.asarray(out.q_command), out.torque, out.state, b.report, shield, proposal, events)
+        result = ControlOutput(np.asarray(out.q_command), out.torque, out.state, b.report, shield, proposal, events)
+        if self.log is not None:
+            self.log.tick(now, meas, human, self._requested, proposal, held, result)
+        self._requested = []
+        return result

@@ -108,6 +108,7 @@ def main() -> None:
     ap.add_argument("--auto", action="store_true", help="enable and start automatically")
     ap.add_argument("--viewer", action="store_true", help="3D viewer (sim only; macOS: run with mjpython)")
     ap.add_argument("--lunges", action="store_true", help="synthetic hand lunges at the arm now and then")
+    ap.add_argument("--log", help="record every control tick to this .jsonl (replay: scripts/replay.py)")
     args = ap.parse_args()
 
     cfg = load_config()
@@ -164,7 +165,12 @@ def main() -> None:
             path = SyntheticHandPath(center=(0.44, 0.0, 0.25), lunge_every=6.0 if args.lunges else 0)
             hand_at = lambda now: HumanObservation(points=[path.position(now - t0)], timestamp=now)  # noqa: E731
 
-        core = ControlCore(cfg, arm.chain, task, DT)
+        log = None
+        if args.log:
+            from robot_assistant.control.log import SessionLog
+
+            log = stack.enter_context(SessionLog(args.log, cfg, note=" ".join(sys.argv[1:])))
+        core = ControlCore(cfg, arm.chain, task, DT, log=log)
         keyboard = stack.enter_context(Keyboard(teleop is not None or not args.auto))
         if teleop is not None and not keyboard.enabled:
             sys.exit("--task keyboard needs an interactive terminal")

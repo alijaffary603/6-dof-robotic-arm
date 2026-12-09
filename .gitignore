@@ -18,3 +18,4 @@ build/
 *.so
 .DS_Store
 data/print/
+data/logs/
