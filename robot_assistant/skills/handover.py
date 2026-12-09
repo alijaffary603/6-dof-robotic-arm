@@ -36,6 +36,7 @@ class Proposal:
     q_target: np.ndarray
     target_position: np.ndarray | None = None  # where the task wants the tool (for logs and markers)
     ik: IKResult | None = None
+    gripper: float | None = None  # 0 closed .. 1 open; None = leave it where it is
 
 
 @dataclass

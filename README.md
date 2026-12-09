@@ -33,7 +33,7 @@ cd ~/robot_assistant
 source .venv/bin/activate          # Python 3.11 environment, already set up
 
 pip install -e ".[dev]" --no-build-isolation   # (re)builds the C++ core into robot_assistant._core
-python -m pytest                   # 95 tests (unit, CAD-arm sim, real-hardware path vs a fake board)
+python -m pytest                   # 110 tests (unit, CAD-arm sim, real-hardware path vs a fake board)
 
 cmake --preset debug && cmake --build --preset debug && ctest --preset debug   # 85 C++ tests
 cmake --preset asan  && cmake --build --preset asan  && ctest --preset asan    # same, under ASan + UBSan
@@ -48,6 +48,7 @@ python -m mujoco.viewer --mjcf=assets/arm/arm.xml   # the raw CAD model with a s
 python scripts/import_arm_model.py --write # after re-exporting the CAD: update robot.yaml from it
 
 python scripts/run_arm.py                  # control core + sim arm + simulated hand (keys: e s h r x d a q)
+python scripts/run_arm.py --task keyboard --hand none   # drive the arm yourself (w/s a/d r/f, m, 1-5, +/-, o/c)
 python scripts/run_arm.py --arm fake       # the real-hardware code path against a simulated board
 python scripts/run_arm.py --arm real --hand camera   # the real arm following your hand (see bring-up below)
 

@@ -17,3 +17,34 @@ def test_run_arm_reaches_active_and_reports_timing(arm):
     assert "-> active" in out
     assert "final state: active" in out
     assert "Control compute" in out
+
+
+def test_keyboard_mode_sees_every_key_press():
+    """Typed keys reach the runner in order and none are left behind (a buffering bug once delayed
+    every key by one press). Runs the script on a pseudo-terminal, like a real terminal session."""
+    import os
+    import pty
+    import re
+    import time
+
+    master, slave = pty.openpty()
+    proc = subprocess.Popen([sys.executable, str(PROJECT_ROOT / "scripts" / "run_arm.py"), "--task", "keyboard",
+                             "--hand", "none"], stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True)
+    os.close(slave)
+    try:
+        for delay, keys in ((2.0, "S"), (0.6, "wwww"), (1.5, "q")):
+            time.sleep(delay)
+            os.write(master, keys.encode())
+        out, err = proc.communicate(timeout=30)
+    finally:
+        os.close(master)
+        if proc.poll() is None:
+            proc.kill()
+    assert proc.returncode == 0, err
+    out = out.replace("\r", "\n")
+    assert "ready -> active" in out
+    targets = re.findall(r"target \(([-\d.]+), ([-\d.]+), ([-\d.]+)\)", out)
+    assert targets, out[-500:]
+    x_final = float(targets[-1][0])
+    assert x_final == pytest.approx(0.27, abs=0.006)  # home tool x 0.227 + four 1 cm presses

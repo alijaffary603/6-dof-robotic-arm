@@ -51,9 +51,11 @@ source for this board. See [docs/hardware.md](../docs/hardware.md).
 7. **Re-flash** `arm_firmware` (the laptop refuses a board whose limits don't match robot.yaml), power-cycle the servos,
    put the arm in the zero pose and run `python scripts/calibrate_servos.py --check`: every joint should read near 0.
    If not, the servos didn't keep their offsets. Stop and look into it before going further.
-8. **First motion, one step at a time:** `python scripts/run_arm.py --arm real`. Hand on the e-stop. Press `e`
-   (enable: holds where it is, nothing should move), check the state reads `ready`, then `d` with the arm supported.
-   Only then `e` and `s` (start) with the synthetic hand, which moves the arm in front of it, slowly at first.
+8. **First motion, by keyboard:** `python scripts/run_arm.py --arm real --task keyboard --hand none`. Hand on the
+   e-stop. `E` enables (holds where it is: nothing should move) and the state should read `ready`; `D` with the arm
+   supported disables again. Then `E`, `S` (start), and one key press at a time: `m` + `1`..`5` + `+`/`-` jogs single
+   joints by 3°, so check each one turns the way the sim does. With no person in view the shield caps every point on the
+   arm at 5 cm/s. Only after that, the handover task (`--task handover`) with the synthetic hand.
 
 ## Not yet verified on hardware (check during bring-up)
 - That `CalibrationOfs` survives a power cycle (step 7 checks it).

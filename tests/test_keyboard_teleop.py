@@ -1,0 +1,146 @@
+"""Keyboard driving, through ControlCore on the CAD arm in simulation: keys map to the right motions,
+holding a key can't queue a jump, and the limiter, states and safety shield still apply."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from robot_assistant.control import ControlCore, RobotEvent, RobotState
+from robot_assistant.hardware import SimArm
+from robot_assistant.safety import HumanObservation
+from robot_assistant.skills.teleop import MAX_LEAD, KeyboardTeleop
+
+DT = 0.02
+
+
+class Rig:
+    def __init__(self, cfg, palm=None):
+        self.cfg, self.palm = cfg, palm
+        self.arm = SimArm(cfg)
+        self.teleop = KeyboardTeleop(self.arm.chain, cfg.safety, cfg.joint_names)
+        self.core = ControlCore(cfg, self.arm.chain, self.teleop, DT)
+        self.log = []  # (output, tool position measured)
+
+    def run(self, seconds, *requests):
+        for r in requests:
+            self.core.request(r)
+        end = self.arm.time + seconds
+        while self.arm.time < end - 1e-9:
+            now = self.arm.time
+            human = None if self.palm is None else HumanObservation(points=[self.palm], timestamp=now)
+            out = self.core.update(now, self.arm.measure(now), human)
+            self.arm.set_torque(out.torque)
+            self.arm.command(out.q_command, gripper=out.gripper)
+            self.arm.advance(DT)
+            self.log.append((out, self.tool()))
+        return self
+
+    def press(self, keys: str, times: int = 1):
+        for _ in range(times):
+            for k in keys:
+                assert self.teleop.handle_key(k)
+
+    def tool(self):
+        return self.arm.chain.fk(self.arm.joint_positions())[:3, 3]
+
+    def started(self):
+        self.run(0.3, RobotEvent.ENABLE, RobotEvent.START)
+        assert self.core.state == RobotState.ACTIVE
+        return self
+
+
+@pytest.mark.parametrize("key, direction", [("w", (1, 0, 0)), ("s", (-1, 0, 0)), ("a", (0, 1, 0)),
+                                            ("d", (0, -1, 0)), ("r", (0, 0, 1)), ("f", (0, 0, -1))])
+def test_each_key_moves_the_tool_the_right_way(real_cfg, key, direction):
+    rig = Rig(real_cfg).started()
+    start = rig.tool()
+    rig.press(key, times=3)  # 3 cm
+    rig.run(2.0)
+    moved = rig.tool() - start
+    along = moved @ np.array(direction, dtype=float)
+    assert 0.025 < along < 0.035, f"moved {moved}"
+    assert np.linalg.norm(moved - along * np.array(direction)) < 0.005  # and not sideways
+
+
+def test_holding_a_key_cannot_queue_up_a_jump(real_cfg):
+    rig = Rig(real_cfg).started()
+    start = rig.tool()
+    rig.press("w", times=50)  # key repeat for a couple of seconds: 50 cm asked for
+    rig.run(DT)
+    assert np.linalg.norm(rig.teleop._pos - start) <= MAX_LEAD + 1e-9
+    rig.run(1.0, RobotEvent.HOLD)  # let go and stop
+    assert np.linalg.norm(rig.tool() - start) < MAX_LEAD + 0.01
+
+
+def test_joint_mode_moves_only_the_picked_joint(real_cfg):
+    rig = Rig(real_cfg).started()
+    q0 = rig.arm.joint_positions()
+    rig.press("3")  # elbow
+    rig.press("-", times=3)  # -9 deg
+    rig.run(3.0)
+    dq = np.degrees(rig.arm.joint_positions() - q0)
+    assert dq[2] == pytest.approx(-9.0, abs=1.0)
+    assert np.max(np.abs(np.delete(dq, 2))) < 0.5
+
+
+def test_gripper_keys_open_and_close_it(real_cfg):
+    rig = Rig(real_cfg).started()
+    rig.press("c")
+    rig.run(1.0)
+    assert rig.log[-1][0].gripper == 0.0
+    closed = rig.arm.data.qpos[rig.arm._grip_qpos].copy()
+    rig.press("o")
+    rig.run(1.0)
+    opened = rig.arm.data.qpos[rig.arm._grip_qpos].copy()
+    assert not np.allclose(closed, opened, atol=0.1)
+
+
+def test_keys_do_nothing_until_the_task_is_started(real_cfg):
+    rig = Rig(real_cfg)
+    rig.run(0.3, RobotEvent.ENABLE)
+    assert rig.core.state == RobotState.READY
+    start = rig.tool()
+    rig.press("w", times=3)
+    rig.run(1.0)
+    assert np.linalg.norm(rig.tool() - start) < 0.002
+
+
+def test_with_nobody_in_view_the_arm_only_crawls(real_cfg):
+    rig = Rig(real_cfg).started()
+    for _ in range(30):  # keep a key held for 3 s
+        rig.press("w")
+        rig.run(0.1)
+    tools = np.array([t for _, t in rig.log])
+    speed = np.linalg.norm(np.diff(tools, axis=0), axis=1) / DT
+    assert np.max(speed) <= real_cfg.safety.blind_speed * 1.25  # measured, so allow servo overshoot
+
+
+def test_the_shield_stops_you_driving_into_a_hand(real_cfg):
+    home_tool = real_cfg.chain().fk(real_cfg.home)[:3, 3]
+    palm = home_tool + [0.0, 0.14, 0.0]  # a still hand 14 cm to the left of the gripper
+    rig = Rig(real_cfg, palm=palm).started()
+    for _ in range(60):  # keep driving left, into the hand, for 6 s
+        rig.press("a")
+        rig.run(0.1)
+    shield = rig.core.shield
+    closest = min(np.min(np.linalg.norm(shield.arm_points(out.q_command) - palm, axis=1)) for out, _ in rig.log)
+    assert closest > 0.95 * real_cfg.safety.stop_distance
+    assert any("too_close" in out.shield.reasons for out, _ in rig.log if out.shield)
+
+
+def test_resuming_after_a_hold_does_not_chase_an_old_target(real_cfg):
+    rig = Rig(real_cfg).started()
+    rig.press("w", times=4)
+    rig.run(DT, RobotEvent.HOLD)  # held almost immediately
+    rig.run(1.0)
+    held = rig.tool()
+    rig.run(1.0, RobotEvent.RESUME)
+    assert np.linalg.norm(rig.tool() - held) < 0.005  # starts again from where it is
+
+
+def test_space_stops_and_unknown_keys_are_ignored(real_cfg):
+    teleop = KeyboardTeleop(real_cfg.chain(), real_cfg.safety, real_cfg.joint_names)
+    assert not teleop.handle_key("E")  # state keys are left to the runner
+    assert not teleop.handle_key("z")
+    assert teleop.handle_key(" ")

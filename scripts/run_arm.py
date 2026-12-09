@@ -4,9 +4,16 @@
     .venv/bin/python scripts/run_arm.py --arm fake               # real-hardware code path vs a simulated board
     .venv/bin/python scripts/run_arm.py --arm real --hand camera # the real arm following your hand
     .venv/bin/mjpython scripts/run_arm.py --viewer               # simulated arm in the 3D viewer
+    .venv/bin/python scripts/run_arm.py --task keyboard --hand none   # drive the arm yourself (see below)
 
 Keys (when run in a terminal): e enable · s start · h hold · r resume · x stop · d disable ·
 a acknowledge a fault · q quit. Without a terminal (or with --auto) it enables and starts by itself.
+
+--task keyboard drives the arm from the keyboard (robot_assistant/skills/teleop.py): w/s a/d r/f move
+the tool, m switches to single joints (1-5 pick, +/- move), o/c open/close the gripper, space stops.
+The state keys become CAPITALS there (E S H R X D A), since the letters move the arm. With
+--hand none the shield sees no person and limits the arm to its blind crawl (5 cm/s): the safe way to
+make the real arm's first moves.
 
 Every tick (50 Hz): read the arm -> ControlCore (faults, state, task, motion limiter, safety shield)
 -> command the arm. On exit it prints loop timing: this runs on macOS, which is soft real-time, so
@@ -20,11 +27,13 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import os
 import select
 import sys
 import termios
 import time
 import tty
+from collections import deque
 from contextlib import ExitStack
 
 import numpy as np
@@ -37,7 +46,7 @@ from robot_assistant.sim.hand_paths import SyntheticHandPath
 from robot_assistant.skills import ScriptedHandover
 
 DT = 0.02
-KEYS = {"e": RobotEvent.ENABLE, "s": RobotEvent.START, "h": RobotEvent.HOLD, "r": RobotEvent.RESUME,
+STATE_KEYS = {"e": RobotEvent.ENABLE, "s": RobotEvent.START, "h": RobotEvent.HOLD, "r": RobotEvent.RESUME,
         "x": RobotEvent.STOP, "d": RobotEvent.DISABLE, "a": RobotEvent.ACKNOWLEDGE}
 
 
@@ -47,6 +56,7 @@ class Keyboard:
     def __init__(self, enabled: bool):
         self.enabled = enabled and sys.stdin.isatty()
         self._saved = None
+        self._queue: deque[str] = deque()
 
     def __enter__(self):
         if self.enabled:
@@ -59,9 +69,14 @@ class Keyboard:
             termios.tcsetattr(sys.stdin, termios.TCSADRAIN, self._saved)
 
     def key(self) -> str | None:
-        if self.enabled and select.select([sys.stdin], [], [], 0)[0]:
-            return sys.stdin.read(1).lower()
-        return None
+        """Next key press, or None. Reads the raw file descriptor into our own queue: sys.stdin.read(1)
+        would pull every waiting key into Python's buffer, where select() can't see them, so keys lagged
+        one press behind. Case matters: capitals are state keys in keyboard mode."""
+        if not self.enabled:
+            return None
+        if not self._queue and select.select([sys.stdin], [], [], 0)[0]:
+            self._queue.extend(os.read(sys.stdin.fileno(), 64).decode(errors="ignore"))
+        return self._queue.popleft() if self._queue else None
 
 
 def pretend_calibrated(cfg):
@@ -77,7 +92,10 @@ def pretend_calibrated(cfg):
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--arm", choices=["sim", "fake", "real"], default="sim")
-    ap.add_argument("--hand", choices=["synthetic", "camera"], default="synthetic")
+    ap.add_argument("--task", choices=["handover", "keyboard"], default="handover",
+                    help="handover: offer the gripper to the hand. keyboard: drive the arm yourself")
+    ap.add_argument("--hand", choices=["synthetic", "camera", "none"], default="synthetic",
+                    help="none: no person in view (the shield then limits the arm to its blind crawl)")
     ap.add_argument("--camera", default="main", help="camera name in robot.yaml (calibrated)")
     ap.add_argument("--seconds", type=float, default=None, help="stop after this long (default: until q)")
     ap.add_argument("--auto", action="store_true", help="enable and start automatically")
@@ -111,18 +129,35 @@ def main() -> None:
 
             live = stack.enter_context(LiveHand(args.camera, clock=clock))
             hand_at = lambda now: live.observation()  # noqa: E731
+        elif args.hand == "none":
+            hand_at = lambda now: None  # noqa: E731
         else:
             path = SyntheticHandPath(center=(0.44, 0.0, 0.25), lunge_every=6.0 if args.lunges else 0)
             hand_at = lambda now: HumanObservation(points=[path.position(now - t0)], timestamp=now)  # noqa: E731
 
-        task = ScriptedHandover(arm.chain, perception_timeout=cfg.safety.perception_timeout)
+        teleop = None
+        if args.task == "keyboard":
+            from robot_assistant.skills.teleop import KeyboardTeleop
+
+            task = teleop = KeyboardTeleop(arm.chain, cfg.safety, cfg.joint_names)
+        else:
+            task = ScriptedHandover(arm.chain, perception_timeout=cfg.safety.perception_timeout)
         core = ControlCore(cfg, arm.chain, task, DT)
-        keyboard = stack.enter_context(Keyboard(not args.auto))
+        keyboard = stack.enter_context(Keyboard(teleop is not None or not args.auto))
+        if teleop is not None and not keyboard.enabled:
+            sys.exit("--task keyboard needs an interactive terminal")
         auto = args.auto or not keyboard.enabled
-        if auto:
+        if auto or args.arm == "sim":
+            # In sim, enable right away: torque off makes the simulated arm fall, just like the real one,
+            # which only confuses a quick test. The real arm stays limp until you press enable.
             core.request(RobotEvent.ENABLE)
-        print("keys: e enable · s start · h hold · r resume · x stop · d disable · a acknowledge · q quit"
-              if keyboard.enabled else "auto: enable, then start")
+        if teleop is not None:
+            print("keys: E enable · S start · H hold · R resume · X stop · D disable · A acknowledge · q quit\n"
+                  "      w/s a/d r/f move the tool · m tool/joint mode · 1-5 joint · +/- jog · o/c gripper · "
+                  "space stop")
+        else:
+            print("keys: e enable · s start · h hold · r resume · x stop · d disable · a acknowledge · q quit"
+                  if keyboard.enabled else "auto: enable, then start")
 
         viewer = None
         if args.viewer:
@@ -142,12 +177,18 @@ def main() -> None:
             if args.seconds is not None and now - t0 >= args.seconds:
                 break
             key = keyboard.key()
-            if key == "q":
+            if key in ("q", "Q"):
                 break
-            if key in KEYS:
-                if KEYS[key] == RobotEvent.ACKNOWLEDGE:
+            event = None
+            if key is not None and teleop is not None:
+                if not teleop.handle_key(key) and key.isupper():
+                    event = STATE_KEYS.get(key.lower())  # capitals: the letters drive the arm
+            elif key is not None:
+                event = STATE_KEYS.get(key.lower())
+            if event is not None:
+                if event == RobotEvent.ACKNOWLEDGE:
                     arm.clear_faults()
-                core.request(KEYS[key])
+                core.request(event)
             if auto and not started and core.state == RobotState.READY:
                 core.request(RobotEvent.START)
                 started = True
@@ -158,7 +199,7 @@ def main() -> None:
             out = core.update(now, meas, human)
             compute_ms.append((time.perf_counter() - tic) * 1000)
             arm.set_torque(out.torque)
-            arm.command(out.q_command)
+            arm.command(out.q_command, gripper=out.gripper)
             for e in out.events:
                 print(f"\n[{now - t0:6.2f} s] {e}")
 
@@ -182,8 +223,9 @@ def main() -> None:
                 last_status = now
                 reasons = ",".join(r for r in (out.shield.reasons if out.shield else []) if r != "joint_limit")
                 faults = _core.fault.describe(core.sm.faults) or "-"
-                print(f"\r{str(core.state):9s} faults: {faults:16s} shield: {reasons or '-':24s} "
-                      f"hand: {'seen' if human is not None else 'none':4s}", end="", flush=True)
+                extra = teleop.describe() if teleop is not None else f"hand: {'seen' if human is not None else 'none'}"
+                print(f"\r{str(core.state):9s} faults: {faults:16s} shield: {reasons or '-':24s} {extra:48s}",
+                      end="", flush=True)
 
     c, late = np.array(compute_ms), np.array(late_ms)
     if len(c):

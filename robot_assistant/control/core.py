@@ -83,6 +83,14 @@ class ControlOutput:
     proposal: Proposal | None = None
     events: list[str] = field(default_factory=list)  # state changes this tick, for logs
 
+    @property
+    def gripper(self) -> float | None:
+        """Gripper command (0 closed .. 1 open), only while a task is driving the arm; else None (stay put).
+
+        The safety shield checks the arm, not the gripper's pinch: the gripper only moves on a task's
+        explicit command, in the Active state."""
+        return None if self.proposal is None else self.proposal.gripper
+
 
 def fault_limits(cfg: RobotConfig) -> _core.FaultLimits:
     f = cfg.faults
