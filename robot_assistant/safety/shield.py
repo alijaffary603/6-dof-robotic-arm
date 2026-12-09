@@ -59,6 +59,9 @@ class SafetyShield:
         self.steps = 0
         self.interventions = 0
         self.reason_counts: Counter[str] = Counter()
+        # A held object sticking out past the tool point along the gripper axis (m). Its middle and end
+        # join the checked points, so a held screwdriver's handle counts, not just the gripper.
+        self.held_length = 0.0
 
     # ----------------------------------------------------------------- public
     def filter(
@@ -151,9 +154,14 @@ class SafetyShield:
         return float(np.interp(distance, [c.stop_distance, c.slow_distance], [c.min_speed, c.max_speed]))
 
     def arm_points(self, q: np.ndarray) -> np.ndarray:
-        """Points used for distance checks: every joint, the tool, and the midpoint of every link."""
+        """Points used for distance checks: every joint, the tool, the midpoint of every link, and the
+        middle and end of a held object."""
         p = self.chain.points(q)
-        return np.vstack([p, (p[:-1] + p[1:]) / 2.0])
+        pts = [p, (p[:-1] + p[1:]) / 2.0]
+        if self.held_length > 0.0:
+            T = self.chain.fk(q)
+            pts.append(T[:3, 3] + np.outer([0.5, 1.0], T[:3, 2]) * self.held_length)
+        return np.vstack(pts)
 
     @property
     def intervention_rate(self) -> float:

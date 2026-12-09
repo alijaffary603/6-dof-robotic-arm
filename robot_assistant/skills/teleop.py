@@ -113,7 +113,7 @@ class KeyboardTeleop:
 
     # ---- Task
 
-    def propose(self, q_ref: np.ndarray, human: HumanObservation | None, now: float) -> Proposal:
+    def propose(self, q_ref: np.ndarray, human: HumanObservation | None, now: float, meas=None) -> Proposal:
         if self._last_now is None or now - self._last_now > RESYNC_AFTER:
             self._forget()  # first call, or we were paused/held: don't resume toward an old target
         self._last_now = now

@@ -5,9 +5,15 @@
     .venv/bin/python scripts/run_arm.py --arm real --hand camera # the real arm following your hand
     .venv/bin/mjpython scripts/run_arm.py --viewer               # simulated arm in the 3D viewer
     .venv/bin/python scripts/run_arm.py --task keyboard --hand none   # drive the arm yourself (see below)
+    .venv/bin/mjpython scripts/run_arm.py --task handover --viewer   # full handover with a simulated person
 
 Keys (when run in a terminal): e enable · s start · h hold · r resume · x stop · d disable ·
 a acknowledge a fault · q quit. Without a terminal (or with --auto) it enables and starts by itself.
+
+--task follow (default) offers the empty gripper to the hand. --task handover runs the whole thing
+(robot_assistant/skills/handover_task.py): t requests the tool; the arm picks it from the rack, offers
+it handle-first, lets go when the person pulls on it, and goes home. In the sim a scripted person
+reaches for it and takes it.
 
 --task keyboard drives the arm from the keyboard (robot_assistant/skills/teleop.py): w/s a/d r/f move
 the tool, m switches to single joints (1-5 pick, +/- move), o/c open/close the gripper, space stops.
@@ -92,8 +98,9 @@ def pretend_calibrated(cfg):
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--arm", choices=["sim", "fake", "real"], default="sim")
-    ap.add_argument("--task", choices=["handover", "keyboard"], default="handover",
-                    help="handover: offer the gripper to the hand. keyboard: drive the arm yourself")
+    ap.add_argument("--task", choices=["follow", "handover", "keyboard"], default="follow",
+                    help="follow: offer the empty gripper to the hand. handover: pick the tool and hand it "
+                         "over. keyboard: drive the arm yourself")
     ap.add_argument("--hand", choices=["synthetic", "camera", "none"], default="synthetic",
                     help="none: no person in view (the shield then limits the arm to its blind crawl)")
     ap.add_argument("--camera", default="main", help="camera name in robot.yaml (calibrated)")
@@ -122,6 +129,24 @@ def main() -> None:
             clock = Esp32Arm.now
             print(f"board: firmware {arm.info['firmware']}, servo IDs {arm.info['ids']}")
 
+        # ---- task (decided first: the full handover in sim brings its own simulated person)
+        teleop = handover = world = person = None
+        if args.task == "keyboard":
+            from robot_assistant.skills.teleop import KeyboardTeleop
+
+            task = teleop = KeyboardTeleop(arm.chain, cfg.safety, cfg.joint_names)
+        elif args.task == "handover":
+            from robot_assistant.skills.handover_task import HandoverTask
+
+            task = handover = HandoverTask(cfg, arm.chain)
+            tool_name = next(iter(cfg.tools))
+            if args.arm == "sim" and args.hand == "synthetic":
+                from robot_assistant.sim.handover_world import HandoverWorld, SimPerson
+
+                world, person = HandoverWorld(arm, cfg, tool_name), SimPerson()
+        else:
+            task = ScriptedHandover(arm.chain, perception_timeout=cfg.safety.perception_timeout)
+
         # ---- hand
         t0 = clock()
         if args.hand == "camera":
@@ -131,17 +156,14 @@ def main() -> None:
             hand_at = lambda now: live.observation()  # noqa: E731
         elif args.hand == "none":
             hand_at = lambda now: None  # noqa: E731
+        elif person is not None:
+            def hand_at(now):
+                palm = person.step(now - t0, DT, world, handover.phase)
+                return HumanObservation(points=[palm], timestamp=now)
         else:
             path = SyntheticHandPath(center=(0.44, 0.0, 0.25), lunge_every=6.0 if args.lunges else 0)
             hand_at = lambda now: HumanObservation(points=[path.position(now - t0)], timestamp=now)  # noqa: E731
 
-        teleop = None
-        if args.task == "keyboard":
-            from robot_assistant.skills.teleop import KeyboardTeleop
-
-            task = teleop = KeyboardTeleop(arm.chain, cfg.safety, cfg.joint_names)
-        else:
-            task = ScriptedHandover(arm.chain, perception_timeout=cfg.safety.perception_timeout)
         core = ControlCore(cfg, arm.chain, task, DT)
         keyboard = stack.enter_context(Keyboard(teleop is not None or not args.auto))
         if teleop is not None and not keyboard.enabled:
@@ -157,6 +179,7 @@ def main() -> None:
                   "space stop")
         else:
             print("keys: e enable · s start · h hold · r resume · x stop · d disable · a acknowledge · q quit"
+                  + (f" · t hand me the {tool_name}" if handover is not None else "")
                   if keyboard.enabled else "auto: enable, then start")
 
         viewer = None
@@ -184,6 +207,9 @@ def main() -> None:
                 if not teleop.handle_key(key) and key.isupper():
                     event = STATE_KEYS.get(key.lower())  # capitals: the letters drive the arm
             elif key is not None:
+                if handover is not None and key == "t":
+                    print(f"\n[{now - t0:6.2f} s] hand me the {tool_name}: "
+                          + ("ok" if handover.request(tool_name) else f"busy ({handover.phase})"))
                 event = STATE_KEYS.get(key.lower())
             if event is not None:
                 if event == RobotEvent.ACKNOWLEDGE:
@@ -192,6 +218,9 @@ def main() -> None:
             if auto and not started and core.state == RobotState.READY:
                 core.request(RobotEvent.START)
                 started = True
+            if auto and handover is not None and core.state == RobotState.ACTIVE and handover.phase == "idle" \
+                    and (world is None or world.holder == "rack"):
+                handover.request(tool_name)
 
             meas = arm.measure(now)
             human = hand_at(now)
@@ -202,6 +231,12 @@ def main() -> None:
             arm.command(out.q_command, gripper=out.gripper)
             for e in out.events:
                 print(f"\n[{now - t0:6.2f} s] {e}")
+            if handover is not None:
+                for e in handover.events:
+                    print(f"\n[{now - t0:6.2f} s] handover: {e}")
+                handover.events.clear()
+            if world is not None:
+                world.step(person.holding, human.points[0] if human is not None else None)
 
             if args.arm == "sim":
                 if human is not None:
@@ -223,7 +258,9 @@ def main() -> None:
                 last_status = now
                 reasons = ",".join(r for r in (out.shield.reasons if out.shield else []) if r != "joint_limit")
                 faults = _core.fault.describe(core.sm.faults) or "-"
-                extra = teleop.describe() if teleop is not None else f"hand: {'seen' if human is not None else 'none'}"
+                extra = (teleop.describe() if teleop is not None else
+                         f"handover: {handover.phase}" if handover is not None else
+                         f"hand: {'seen' if human is not None else 'none'}")
                 print(f"\r{str(core.state):9s} faults: {faults:16s} shield: {reasons or '-':24s} {extra:48s}",
                       end="", flush=True)
 

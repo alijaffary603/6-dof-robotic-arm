@@ -136,6 +136,32 @@ class FaultConfig:
 
 
 @dataclass(frozen=True)
+class ToolConfig:
+    """A tool waiting in the rack. Its frame: origin at the grasp point, z along the tool toward the handle."""
+
+    name: str
+    grasp: tuple[float, float, float]  # m, robot frame: where the gripper's tool point closes on it
+    azimuth_deg: float  # direction the gripper points to grasp it (and the handle points), about z
+    tilt_deg: float  # ... and its tilt above (+) or below (-) horizontal
+    handle: float  # m the handle sticks out past the grasp point (this end is offered to the person)
+    shaft: float  # m of tool on the other side of the gripper (the working end)
+
+    @property
+    def axis(self) -> np.ndarray:
+        a, t = np.radians(self.azimuth_deg), np.radians(self.tilt_deg)
+        return np.array([np.cos(t) * np.cos(a), np.cos(t) * np.sin(a), np.sin(t)])
+
+
+@dataclass(frozen=True)
+class HandoverConfig:
+    gap: float = 0.10  # m between the handle's end and the palm when offering (keep > safety.stop_distance)
+    approach_speed: float = 0.05  # m/s for the straight-line moves into and out of the rack
+    grab_load_threshold: float = 0.08  # change in joint load (fraction of max) that counts as a pull
+    grab_near: float = 0.06  # m: the palm must be this close to the handle's end for a pull to count
+    grab_hold_time: float = 0.15  # s the pull must last
+
+
+@dataclass(frozen=True)
 class SerialConfig:
     port: str | None
     baud: int
@@ -164,6 +190,8 @@ class RobotConfig:
     faults: FaultConfig = FaultConfig()
     servos: dict[str, BusServoConfig] | None = None  # bus servos by joint name (None: not set up)
     gripper_servo: GripperServoConfig | None = None
+    tools: dict[str, ToolConfig] | None = None  # the tool rack (None: no tools configured)
+    handover: HandoverConfig = HandoverConfig()
 
     @property
     def joint_names(self) -> list[str]:
@@ -262,6 +290,11 @@ def _parse(raw: dict) -> RobotConfig:
         faults=_faults(raw.get("faults")),
         servos=_bus_servos(raw.get("servos"), [j.name for j in joints]),
         gripper_servo=_gripper_servo(raw.get("servos")),
+        tools={name: ToolConfig(name=name, grasp=_vec3(t["grasp"]), azimuth_deg=float(t["pointing"]["azimuth"]),
+                                tilt_deg=float(t["pointing"]["tilt"]), handle=float(t["handle"]),
+                                shaft=float(t["shaft"]))
+               for name, t in raw["tools"].items()} if raw.get("tools") else None,
+        handover=HandoverConfig(**{k: float(v) for k, v in (raw.get("handover") or {}).items()}),
     )
 
 
@@ -345,6 +378,8 @@ def _validate(cfg: RobotConfig, path: Path) -> None:
         problems.append(f"cad.file not found: {cfg.cad.file}")
     if cfg.cad is not None and cfg.gripper.joint is None:
         problems.append("gripper.joint is required with a CAD model")
+    if cfg.handover.gap <= cfg.safety.stop_distance:
+        problems.append("handover.gap must be larger than safety.stop_distance (the shield stops the handle there)")
     m = cfg.motion
     if m.max_acceleration_dps2 <= 0 or m.max_jerk_dps3 <= 0:
         problems.append("motion: max_acceleration and max_jerk must be positive")

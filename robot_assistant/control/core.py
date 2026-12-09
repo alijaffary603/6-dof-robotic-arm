@@ -70,7 +70,11 @@ class ArmMeasurement:
 
 
 class Task(Protocol):
-    def propose(self, q_ref: np.ndarray, human: HumanObservation | None, now: float) -> Proposal | None: ...
+    """Something that drives the arm. Optional attribute `held_length` (m): an object it is holding
+    that sticks out past the gripper; the shield then checks that object too."""
+
+    def propose(self, q_ref: np.ndarray, human: HumanObservation | None, now: float,
+                meas: ArmMeasurement | None = None) -> Proposal | None: ...
 
 
 @dataclass
@@ -166,7 +170,7 @@ class ControlCore:
             self.limiter.sync(self.q_ref, np.zeros_like(self.q_ref))
             self._rest = self.q_ref.copy()
             target = self._rest
-        elif self.sm.motion_allowed and (proposal := self.task.propose(self.q_ref, human, now)) is not None:
+        elif self.sm.motion_allowed and (proposal := self.task.propose(self.q_ref, human, now, meas)) is not None:
             self._rest = None
             target = proposal.q_target
         else:
@@ -174,7 +178,8 @@ class ControlCore:
                 self._rest = self._rest_target()
             target = self._rest
 
-        # 4-5. Smooth, then verify the exact command that will be sent.
+        # 4-5. Smooth, then verify the exact command that will be sent (including a held tool).
+        self.shield.held_length = float(getattr(self.task, "held_length", 0.0))
         # Targets inside the shield's joint-limit margin, so the limiter plans its stop there
         # (otherwise the shield would clamp the command abruptly at the limit).
         q_smooth = self.limiter.step(self.chain.clamp(target, self.shield.margin), self.dt)

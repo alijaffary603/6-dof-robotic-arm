@@ -33,7 +33,7 @@ cd ~/robot_assistant
 source .venv/bin/activate          # Python 3.11 environment, already set up
 
 pip install -e ".[dev]" --no-build-isolation   # (re)builds the C++ core into robot_assistant._core
-python -m pytest                   # 110 tests (unit, CAD-arm sim, real-hardware path vs a fake board)
+python -m pytest                   # 120 tests (unit, CAD-arm sim, real-hardware path vs a fake board)
 
 cmake --preset debug && cmake --build --preset debug && ctest --preset debug   # 85 C++ tests
 cmake --preset asan  && cmake --build --preset asan  && ctest --preset asan    # same, under ASan + UBSan
@@ -48,6 +48,7 @@ python -m mujoco.viewer --mjcf=assets/arm/arm.xml   # the raw CAD model with a s
 python scripts/import_arm_model.py --write # after re-exporting the CAD: update robot.yaml from it
 
 python scripts/run_arm.py                  # control core + sim arm + simulated hand (keys: e s h r x d a q)
+python scripts/run_arm.py --task handover --auto        # the whole handover: rack -> person -> home (sim)
 python scripts/run_arm.py --task keyboard --hand none   # drive the arm yourself (w/s a/d r/f, m, 1-5, +/-, o/c)
 python scripts/run_arm.py --arm fake       # the real-hardware code path against a simulated board
 python scripts/run_arm.py --arm real --hand camera   # the real arm following your hand (see bring-up below)
@@ -121,7 +122,12 @@ The controller takes about 0.08 ms per tick (budget 20 ms at 50 Hz), and hand tr
 6. **The soft stop holds; it does not cut torque.** A test caught the first version mapping the soft-stop button to
    the e-stop state, which switches torque off. The ST3215 has no brake, so that would have dropped the arm. Only the
    hardware e-stop cuts power, and the soft stop is now a fault that holds position.
-7. **Soft real-time, measured.** The laptop isn't a real-time OS. The runner reports compute p99 and how late each tick
+7. **It lets go only when the person is actually holding the tool.** The palm must be at the handle *and* the
+   arm's joint loads must show a pull while the arm is still. A hand near the handle alone isn't enough, since that
+   would drop the tool on someone who wasn't holding it. While the person reaches in, the arm holds still instead
+   of keeping its distance (otherwise they could never reach it), and the shield checks the held tool's handle,
+   not just the gripper.
+8. **Soft real-time, measured.** The laptop isn't a real-time OS. The runner reports compute p99 and how late each tick
    started. If the laptop stalls anyway, the board's watchdog holds the arm within 200 ms.
 
 ## Bring-up on the real arm

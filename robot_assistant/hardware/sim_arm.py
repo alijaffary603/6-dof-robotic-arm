@@ -92,6 +92,14 @@ class SimArm(ArmInterface):
             self.data.ctrl[self._act] = self.joint_positions()  # hold where it is now
         self.torque_on = on
 
+    def gripper_opening(self) -> float:
+        """0 closed .. 1 fully open, measured."""
+        g = self.cfg.gripper
+        if g.joint is None:
+            return float(np.mean(self.data.qpos[self._grip_qpos]) / (g.max_opening / 2.0))
+        closed, opened = np.radians([g.closed_deg, g.open_deg])
+        return float((self.data.qpos[self._grip_qpos[0]] - closed) / (opened - closed))
+
     def measure(self, now: float):
         from ..control import ArmMeasurement
 
@@ -99,7 +107,7 @@ class SimArm(ArmInterface):
         limit = self.cfg.sim.torque_limit
         return ArmMeasurement(stamp=now, position=self.joint_positions(), velocity=self.joint_velocities(),
                               load=force / limit, current_a=2.7 * np.abs(force) / 2.94,  # ST3215: 2.7 A at stall
-                              torque_on=self.torque_on)
+                              torque_on=self.torque_on, gripper=self.gripper_opening())
 
     def tool_position_sim(self) -> np.ndarray:
         """Tool position as MuJoCo computes it (used to cross-check our FK)."""

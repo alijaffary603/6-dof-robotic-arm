@@ -128,7 +128,8 @@ def derive_kinematics(
     return DerivedArm(tuple(joints), tool - prev, gripper_limits)
 
 
-def build_cad_model(cfg: RobotConfig, *, human_hand: bool = True, target_marker: bool = True) -> mujoco.MjModel:
+def build_cad_model(cfg: RobotConfig, *, human_hand: bool = True, target_marker: bool = True,
+                    tools: bool = True) -> mujoco.MjModel:
     """Compile the CAD model with our servo settings, tool site and markers added."""
     if cfg.cad is None:
         raise ValueError("config has no `cad` section")
@@ -173,4 +174,14 @@ def build_cad_model(cfg: RobotConfig, *, human_hand: bool = True, target_marker:
         target = spec.worldbody.add_body(name="target", mocap=True, pos=[0.25, 0, 0.2])
         target.add_geom(type=mujoco.mjtGeom.mjGEOM_SPHERE, size=[0.01, 0, 0], rgba=[0.1, 0.9, 0.2, 0.8],
                         contype=0, conaffinity=0)
+    if tools and cfg.tools:
+        # Visual-only tools (mocap bodies, no collisions): sim/handover_world.py decides who holds them.
+        # Frame: origin at the grasp point, +z toward the handle's end.
+        for tool in cfg.tools.values():
+            body = spec.worldbody.add_body(name=f"tool_{tool.name}", mocap=True, pos=list(tool.grasp))
+            body.add_geom(type=mujoco.mjtGeom.mjGEOM_CAPSULE, size=[0.013, 0, 0],
+                          fromto=[0, 0, 0.015, 0, 0, tool.handle], rgba=[0.9, 0.35, 0.1, 1], contype=0, conaffinity=0)
+            body.add_geom(type=mujoco.mjtGeom.mjGEOM_CAPSULE, size=[0.003, 0, 0],
+                          fromto=[0, 0, -tool.shaft, 0, 0, 0.015], rgba=[0.75, 0.75, 0.8, 1], contype=0,
+                          conaffinity=0)
     return spec.compile()

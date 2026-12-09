@@ -55,7 +55,7 @@ source for this board. See [docs/hardware.md](../docs/hardware.md).
    e-stop. `E` enables (holds where it is: nothing should move) and the state should read `ready`; `D` with the arm
    supported disables again. Then `E`, `S` (start), and one key press at a time: `m` + `1`..`5` + `+`/`-` jogs single
    joints by 3°, so check each one turns the way the sim does. With no person in view the shield caps every point on the
-   arm at 5 cm/s. Only after that, the handover task (`--task handover`) with the synthetic hand.
+   arm at 5 cm/s. Only after that, `--task follow` with the synthetic hand, then the full `--task handover`.
 
 ## Not yet verified on hardware (check during bring-up)
 - That `CalibrationOfs` survives a power cycle (step 7 checks it).

@@ -102,7 +102,7 @@ class ScriptedHandover:
     def reset(self, q: np.ndarray | None = None) -> None:
         self.tracker.reset(q)
 
-    def propose(self, q_ref: np.ndarray, hand: HumanObservation | None, now: float) -> Proposal | None:
+    def propose(self, q_ref: np.ndarray, hand: HumanObservation | None, now: float, meas=None) -> Proposal | None:
         """Joint target that offers the gripper to the palm, or None if nobody is visible (hold)."""
         if hand is None or now - hand.timestamp > self.perception_timeout:
             return None

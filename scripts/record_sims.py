@@ -22,6 +22,7 @@ from typing import Callable
 import numpy as np
 
 from robot_assistant.config import PROJECT_ROOT, RobotConfig, load_config
+from robot_assistant.control import ControlCore, RobotEvent, RobotState
 from robot_assistant.hardware import SimArm
 from robot_assistant.safety import HumanObservation, SafetyShield
 from robot_assistant.sim.cad_model import PAD_MESHES
@@ -277,6 +278,47 @@ def joint_tour(cfg, out, sc):
             *notes]
 
 
+def full_handover(cfg, out, sc):
+    from robot_assistant.sim.handover_world import HandoverWorld, SimPerson
+    from robot_assistant.skills.handover_task import HandoverTask
+
+    arm = SimArm(cfg)
+    m = arm.model
+    m.geom_rgba[m.body_geomadr[m.body("target").id], 3] = 0.0
+    task = HandoverTask(cfg, arm.chain)
+    core = ControlCore(cfg, arm.chain, task, DT)
+    world = HandoverWorld(arm, cfg, "screwdriver")
+    person = SimPerson()
+    rec = out.recorder(arm, Camera(lookat=(0.25, -0.1, 0.15), distance=1.0, azimuth=150, elevation=-18))
+    core.request(RobotEvent.ENABLE)
+    core.request(RobotEvent.START)
+    phases, done_at = [], None
+    while arm.time < 25.0 and (done_at is None or arm.time < done_at + 2.0):
+        now = arm.time
+        palm = person.step(now, DT, world, task.phase)
+        o = core.update(now, arm.measure(now), HumanObservation(points=[palm], timestamp=now))
+        if core.state == RobotState.ACTIVE and task.phase == "idle" and world.holder == "rack":
+            task.request("screwdriver")
+        arm.set_torque(o.torque)
+        arm.command(o.q_command, gripper=o.gripper)
+        arm.set_marker("human_hand", palm)
+        world.step(person.holding, palm)
+        arm.advance(DT)
+        phases += [f"{now:.1f} s {e}" for e in task.events]
+        task.events.clear()
+        if done_at is None and task.phase == "idle" and world.holder == "hand":
+            done_at = arm.time
+        if rec.due(arm.time):
+            words = {"to_rack": "going to the tool rack", "approach": "moving in", "grasp": "grasping",
+                     "lift": "lifting it out", "offer": "offering it handle-first", "release": "letting go",
+                     "retreat": "backing away", "home": "going home", "idle": "done" if done_at else "waiting"}
+            rec.capture([sc.title, f"t = {arm.time:4.1f} s    {words.get(task.phase, task.phase)}",
+                         f"tool: {world.holder}    person: {person.state}"],
+                        [(palm, cfg.safety.stop_distance, STOP_ZONE_RGBA)])
+    rec.save()
+    return [f"handed over in {done_at:.1f} s" if done_at else "did NOT finish", *phases]
+
+
 SCENARIOS = [
     Scenario("follows", "01_follows_hand.mp4", "1. Arm follows a moving hand",
              "The baseline handover controller holds the gripper 12 cm in front of a slowly moving palm, "
@@ -295,6 +337,10 @@ SCENARIOS = [
              "still instead of guessing, then resumes when the hand is seen again.", tracking_lost),
     Scenario("gripper", "05_gripper.mp4", "5. Gripper: one servo drives both fingers through gears",
              "Close-up of the CAD gripper opening and closing, with the measured pad spacing.", gripper),
+    Scenario("handover", "07_full_handover.mp4", "7. Full handover: rack -> person -> home",
+             "The whole task: pick the screwdriver from the rack, offer it handle-first, hold still while the "
+             "person reaches in, let go only once they pull on it (joint loads change while their hand is at the "
+             "handle), back away, go home. The person is scripted; the tool is visual-only.", full_handover),
     Scenario("tour", "06_joint_tour.mp4", "6. Joint tour: every servo through its full range",
              "Each joint moves through its full range one at a time, at half the speed cap. Compare this against the "
              "built arm to catch differences from the CAD (ranges, directions, cable limits).", joint_tour),
