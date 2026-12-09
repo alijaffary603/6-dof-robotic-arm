@@ -15,6 +15,7 @@
 #include "rac/ik.hpp"
 #include "rac/motion_limiter.hpp"
 #include "rac/robot_state.hpp"
+#include "rac/safety_shield.hpp"
 #include "test_arm.hpp"
 
 namespace {
@@ -74,6 +75,14 @@ TEST(NoAllocation, ControlLoopBuildingBlocks) {
   IkOptions opt;
   opt.max_iterations = 30;
   JointVector q = test::home();
+  ShieldConfig shield_cfg;
+  shield_cfg.sweep_checks = 3;
+  shield_cfg.person_radius = 0.02;
+  SafetyShield shield(arm, shield_cfg);
+  shield.set_held_length(0.1);
+  HumanObservation person;
+  person.points.resize(2, 3);
+  person.points << 0.3, 0.1, 0.25, 0.35, 0.1, 0.3;
 
   CountAllocations guard;
   for (int tick = 0; tick < 100; ++tick) {
@@ -85,7 +94,9 @@ TEST(NoAllocation, ControlLoopBuildingBlocks) {
     const Pose T = arm.fk(q);
     const Jacobian J = arm.jacobian(q);
     const IkResult ik = solve_ik(arm, target, q, opt);
-    q = limiter.step(ik.q, 0.02);
+    person.timestamp = now;
+    const ShieldDecision decision = shield.filter(q, limiter.step(ik.q, 0.02), 0.02, &person, now);
+    q = decision.q;
     (void)T;
     (void)J;
   }

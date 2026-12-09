@@ -18,6 +18,7 @@
 #include "rac/kinematics.hpp"
 #include "rac/motion_limiter.hpp"
 #include "rac/robot_state.hpp"
+#include "rac/safety_shield.hpp"
 #include "rac/rotation.hpp"
 
 namespace py = pybind11;
@@ -308,6 +309,66 @@ PYBIND11_MODULE(_core, m) {
       .def_property_readonly("acceleration",
                              [](const rac::MotionLimiter& s) { return Eigen::VectorXd(s.acceleration()); })
       .def_static("landing_tolerance", &rac::MotionLimiter::landing_tolerance, "max_jerk"_a, "dt"_a);
+
+  // ---- Stage 3: safety shield
+
+  py::class_<rac::ShieldConfig>(m, "ShieldConfig")
+      .def(py::init<>())
+      .def_readwrite("stop_distance", &rac::ShieldConfig::stop_distance)
+      .def_readwrite("slow_distance", &rac::ShieldConfig::slow_distance)
+      .def_readwrite("max_speed", &rac::ShieldConfig::max_speed)
+      .def_readwrite("min_speed", &rac::ShieldConfig::min_speed)
+      .def_readwrite("blind_speed", &rac::ShieldConfig::blind_speed)
+      .def_readwrite("perception_timeout", &rac::ShieldConfig::perception_timeout)
+      .def_readwrite("joint_limit_margin", &rac::ShieldConfig::joint_limit_margin)
+      .def_readwrite("min_z", &rac::ShieldConfig::min_z)
+      .def_readwrite("max_radius", &rac::ShieldConfig::max_radius)
+      .def_readwrite("max_joint_speed", &rac::ShieldConfig::max_joint_speed)
+      .def_readwrite("sweep_checks", &rac::ShieldConfig::sweep_checks)
+      .def_readwrite("person_radius", &rac::ShieldConfig::person_radius)
+      .def_readwrite("person_speed", &rac::ShieldConfig::person_speed);
+
+  py::class_<rac::ShieldDecision>(m, "ShieldDecision")
+      .def_property_readonly("q", [](const rac::ShieldDecision& d) { return Eigen::VectorXd(d.q); })
+      .def_readonly("intervened", &rac::ShieldDecision::intervened)
+      .def_property_readonly("reasons",
+                             [](const rac::ShieldDecision& d) {
+                               std::vector<std::string> out;
+                               for (int i = 0; i < rac::reason::kCount; ++i) {
+                                 if (d.reasons & (1u << i)) out.emplace_back(rac::reason::name(1u << i));
+                               }
+                               return out;
+                             })
+      .def_readonly("min_distance", &rac::ShieldDecision::min_distance)
+      .def_readonly("speed_limit", &rac::ShieldDecision::speed_limit);
+
+  py::class_<rac::SafetyShield>(m, "SafetyShield")
+      .def(py::init<rac::ArmModel, const rac::ShieldConfig&>(), "model"_a, "config"_a)
+      .def(
+          "filter",
+          [](const rac::SafetyShield& self, const Eigen::Ref<const Eigen::VectorXd>& q_current,
+             const Eigen::Ref<const Eigen::VectorXd>& q_proposed, double dt,
+             std::optional<Eigen::MatrixXd> human_points, double human_timestamp, double now) {
+            const rac::JointVector qc = to_joints(self.model(), q_current);
+            const rac::JointVector qp = to_joints(self.model(), q_proposed);
+            rac::HumanObservation human;
+            if (human_points) {
+              const Eigen::MatrixXd& hp = *human_points;
+              if (hp.cols() != 3 || hp.rows() > rac::kMaxHumanPoints) {
+                throw py::value_error("human points must be (k, 3) with k <= " + std::to_string(rac::kMaxHumanPoints));
+              }
+              human.points = hp;
+              human.timestamp = human_timestamp;
+            }
+            return self.filter(qc, qp, dt, human_points ? &human : nullptr, now);
+          },
+          "q_current"_a, "q_proposed"_a, "dt"_a, "human_points"_a, "human_timestamp"_a, "now"_a)
+      .def("arm_points",
+           [](const rac::SafetyShield& self, const Eigen::Ref<const Eigen::VectorXd>& q) {
+             return Eigen::MatrixXd(self.arm_points(to_joints(self.model(), q)));
+           })
+      .def("speed_limit_at", &rac::SafetyShield::speed_limit_at, "distance"_a)
+      .def_property("held_length", &rac::SafetyShield::held_length, &rac::SafetyShield::set_held_length);
 
   // ---- Stage 5: laptop <-> board link, and a fake board for running it without hardware
 

@@ -82,6 +82,9 @@ safety:
   workspace:
     min_z: 0.02              # m: no part of the arm may go below this height
     max_radius: 0.45         # m: tool must stay within this distance of the base axis
+  sweep_checks: 3            # also verify 3 poses between ticks, not just where each tick ends
+  person_radius: 0.0         # m around each tracked hand point (TUNE: hand size + measured tracking error)
+  person_speed: 0.0          # m/s: grow that radius with the camera data's age (TUNE: measure latency first)
 
 motion:                      # motion limiter: smooth references for the servos (per joint)
   max_acceleration: 360      # deg/s^2  (ASSUMED: tune on the real arm)

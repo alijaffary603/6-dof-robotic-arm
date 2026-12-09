@@ -109,6 +109,10 @@ class SafetyConfig:
     joint_limit_margin_deg: float
     min_z: float
     max_radius: float
+    # v2 additions (0 = off: the original shield exactly)
+    sweep_checks: int = 0  # extra poses verified between this tick's start and end
+    person_radius: float = 0.0  # m around each tracked point
+    person_speed: float = 0.0  # m/s: the radius grows by this times the observation's age
 
 
 @dataclass(frozen=True)
@@ -277,6 +281,9 @@ def _parse(raw: dict) -> RobotConfig:
             joint_limit_margin_deg=float(sf["joint_limit_margin"]),
             min_z=float(sf["workspace"]["min_z"]),
             max_radius=float(sf["workspace"]["max_radius"]),
+            sweep_checks=int(sf.get("sweep_checks", 0)),
+            person_radius=float(sf.get("person_radius", 0.0)),
+            person_speed=float(sf.get("person_speed", 0.0)),
         ),
         serial=SerialConfig(port=ser.get("port"), baud=int(ser.get("baud", 115200))),
         cameras={
