@@ -33,7 +33,7 @@ cd ~/robot_assistant
 source .venv/bin/activate          # Python 3.11 environment, already set up
 
 pip install -e ".[dev]" --no-build-isolation   # (re)builds the C++ core into robot_assistant._core
-python -m pytest                   # 207 tests (unit, CAD-arm sim, real-hardware path vs a fake board, RL)
+python -m pytest                   # 200 tests (unit, CAD-arm sim, real-hardware path vs a fake board, RL)
 
 cmake --preset debug && cmake --build --preset debug && ctest --preset debug   # 103 C++ tests
 cmake --preset asan  && cmake --build --preset asan  && ctest --preset asan    # same, under ASan + UBSan
