@@ -53,6 +53,8 @@ python scripts/run_arm.py --task keyboard --hand none   # drive the arm yourself
 python scripts/run_arm.py --arm fake       # the real-hardware code path against a simulated board
 python scripts/evaluate.py                 # a controller on 100 seeded eval scenarios (realistic sim)
 python scripts/run_arm.py --auto --seconds 10 --log data/logs/run.jsonl && python scripts/replay.py data/logs/run.jsonl
+python scripts/plot_log.py data/logs/run.jsonl   # one image of a session: joints, state, distance, shield, gripper
+python scripts/run_arm.py --arm fake --runtime cpp   # the whole 100 Hz loop in a C++ thread
 python scripts/run_arm.py --arm real --hand camera   # the real arm following your hand (see bring-up below)
 
 python scripts/list_cameras.py             # find your iPhone's camera index

@@ -72,3 +72,17 @@ def test_replay_catches_a_behavior_change(real_cfg, tmp_path):
     report = replay(path, stricter)
     assert not report.identical
     assert "q_command differs" in report.mismatches[0]
+
+
+def test_a_session_log_plots(real_cfg, tmp_path):
+    import importlib.util
+
+    from robot_assistant.config import PROJECT_ROOT
+
+    spec = importlib.util.spec_from_file_location("plot_log", PROJECT_ROOT / "scripts" / "plot_log.py")
+    plot_log = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(plot_log)
+    log = tmp_path / "handover.jsonl"
+    record_handover(real_cfg, log, seconds=6.0)
+    out = plot_log.plot(log, tmp_path / "handover.png")
+    assert out.stat().st_size > 20_000
