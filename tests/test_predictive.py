@@ -49,7 +49,7 @@ def test_predicts_ahead_of_a_stale_observation(real_cfg):
 
 def test_beats_the_reactive_baseline_on_smooth_hands(real_cfg):
     """On smoothly moving hands (train seeds without lunges) prediction should cut the error."""
-    smooth = [s for s in range(40) if make_scenario(s).path.lunge_every == 0][:6]
+    smooth = [s for s in range(100) if make_scenario(s).path.lunge_every == 0][:12]
     reactive = np.mean([run_scenario(real_cfg, make_scenario(s), "follow")["error_vs_true_hand_mean_cm"] for s in smooth])
     predictive = np.mean([run_scenario(real_cfg, make_scenario(s), "predictive")["error_vs_true_hand_mean_cm"]
                           for s in smooth])

@@ -36,7 +36,10 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-      - run: pip install -e ".[dev]"
+      # Exact versions from the lock file: an unpinned install pulled MuJoCo 4.1.0 instead of 4.0.1 and
+      # changed simulated dynamics enough to flip a controller comparison.
+      - run: pip install -r requirements-lock.txt
+      - run: pip install -e . --no-deps --no-build-isolation
       - run: python -m pytest -q
 
   firmware:
