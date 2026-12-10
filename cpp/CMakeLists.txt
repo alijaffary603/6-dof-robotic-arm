@@ -43,7 +43,6 @@ if(RAC_BUILD_TESTS)
     tests/test_robot_state.cpp
     tests/test_fault_monitor.cpp
     tests/test_motion_limiter.cpp
-    tests/test_no_alloc.cpp
     tests/test_protocol.cpp
     tests/test_board_logic.cpp
     tests/test_board_link.cpp
@@ -53,6 +52,16 @@ if(RAC_BUILD_TESTS)
   rac_set_warnings(rac_tests)
   include(GoogleTest)
   gtest_discover_tests(rac_tests)
+
+  # The allocation-counting test replaces global operator new/delete, which sanitizers also replace
+  # (TSan links its own: duplicate symbols; ASan flags the mix). Counting allocations under a
+  # sanitizer would measure the sanitizer anyway, so this one is built only without sanitizers.
+  if(NOT RAC_SANITIZE)
+    add_executable(rac_alloc_tests tests/test_no_alloc.cpp)
+    target_link_libraries(rac_alloc_tests PRIVATE rac_core GTest::gtest_main)
+    rac_set_warnings(rac_alloc_tests)
+    gtest_discover_tests(rac_alloc_tests)
+  endif()
 endif()
 
 if(RAC_BUILD_BENCHMARKS)

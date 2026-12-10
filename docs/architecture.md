@@ -181,7 +181,24 @@ fixture (`tests/fixtures/placeholder_arm.yaml`), because those tests check logic
 | HIL: ping, read, closed-loop move, watchdog trip, e-stop on the real arm | ⏳ needs the hardware |
 | Bus cycle time and USB latency measured | ⏳ needs the hardware (telemetry reports `loop_us_max`) |
 
-### Stage 6: fixed-rate runtime + three baselines + evaluation (started)
+### Stage 6: fixed-rate runtime + three baselines + evaluation (baselines 1 and 2 done)
+**Baseline 2, predictive** (`skills/predictive.py`): a constant-velocity Kalman filter on the palm, aiming where the
+hand is *now* rather than where the 80 ms-old camera frame saw it. Tuned on TRAIN seeds only, then run once on the
+100 EVAL seeds (realistic sim), measured against the hand's true position:
+
+| Eval metric (mean of 100) | Reactive (1) | Predictive (2) |
+|---|---|---|
+| Error vs the true hand | 4.99 cm | 5.08 cm |
+| Time within 2 cm | 23% | **31%** |
+| p95 error | 12.4 cm | 12.9 cm |
+| Shield interventions | 30% | 32% |
+| Faults | 0 | 0 |
+
+On smooth hands (train seeds) it cuts the error by about 25% (2.18 → 1.61 cm). On the eval set's sudden lunges a
+constant-velocity guess overshoots when the hand reverses, so the means come out even. That is a fair target for
+baseline 3. The first defaults (a twitchier filter that aimed further ahead) were worse than reactive.
+
+
 *Done so far:* `scripts/run_arm.py` runs ControlCore at 50 Hz on the sim arm, the fake board or the real arm, with the
 synthetic or the live camera hand. It reports compute p99 and tick lateness on exit (on the fake board: compute mean
 0.95 ms, p99 1.4 ms; tick lateness p99 1.1 ms). The loop is still Python; the C++ runtime thread follows Stage 3.

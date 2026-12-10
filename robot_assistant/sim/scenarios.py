@@ -15,6 +15,8 @@ import numpy as np
 from ..config import RobotConfig
 from ..control import ControlCore, RobotEvent
 from ..skills import ScriptedHandover
+from ..skills.handover import offer_pose
+from ..skills.predictive import PredictiveHandover
 from .hand_paths import SyntheticHandPath
 from .realism import CameraModel, RealisticSimArm, Realism
 
@@ -49,14 +51,23 @@ def make_scenario(seed: int) -> Scenario:
     return Scenario(seed, split, path)
 
 
+CONTROLLERS = ("follow", "predictive")
+
+
+def make_controller(name: str, cfg: RobotConfig, chain):
+    if name == "follow":
+        return ScriptedHandover(chain, perception_timeout=cfg.safety.perception_timeout)
+    if name == "predictive":
+        return PredictiveHandover(chain, perception_timeout=cfg.safety.perception_timeout)
+    raise ValueError(f"unknown controller {name!r}; choose from {CONTROLLERS}")
+
+
 def run_scenario(cfg: RobotConfig, scenario: Scenario, controller: str = "follow",
                  realism: Realism = Realism()) -> dict[str, float]:
     """Run one scenario closed-loop and return its metrics."""
     arm = RealisticSimArm(cfg, realism, seed=scenario.seed)
     camera = CameraModel(realism, seed=scenario.seed)
-    if controller != "follow":
-        raise ValueError(f"unknown controller {controller!r}")
-    task = ScriptedHandover(arm.chain, perception_timeout=cfg.safety.perception_timeout)
+    task = make_controller(controller, cfg, arm.chain)
     core = ControlCore(cfg, arm.chain, task, DT)
     core.request(RobotEvent.ENABLE)
     core.request(RobotEvent.START)
@@ -77,15 +88,17 @@ def run_scenario(cfg: RobotConfig, scenario: Scenario, controller: str = "follow
             interventions += out.shield.intervened
             too_close += "too_close" in out.shield.reasons
         faults += out.faults.any()
-        if now > 3.0 and out.proposal is not None:
-            errors.append(float(np.linalg.norm(arm.chain.fk(arm.joint_positions())[:3, 3]
-                                               - out.proposal.target_position)))
+        if now > 3.0:
+            # Ground truth, the same for every controller: where the gripper SHOULD be for the hand's
+            # TRUE position right now (not the controller's own, possibly stale or predicted, target).
+            ideal, _ = offer_pose(true_palm, task.standoff)
+            errors.append(float(np.linalg.norm(arm.chain.fk(arm.joint_positions())[:3, 3] - ideal)))
     c = np.array(commands)
     jerk = np.diff(c, n=3, axis=0) / DT**3 if len(c) > 3 else np.zeros((1, 1))
     e = np.array(errors) if errors else np.array([np.nan])
     return {
-        "tracking_error_mean_cm": float(np.mean(e) * 100),
-        "tracking_error_p95_cm": float(np.percentile(e, 95) * 100),
+        "error_vs_true_hand_mean_cm": float(np.mean(e) * 100),
+        "error_vs_true_hand_p95_cm": float(np.percentile(e, 95) * 100),
         "within_2cm_pct": float(np.mean(e < 0.02) * 100),
         "min_separation_cm": float(min_sep * 100),
         "shield_intervention_pct": 100.0 * interventions / ticks,
