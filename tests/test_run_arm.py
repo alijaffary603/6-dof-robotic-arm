@@ -48,3 +48,12 @@ def test_keyboard_mode_sees_every_key_press():
     assert targets, out[-500:]
     x_final = float(targets[-1][0])
     assert x_final == pytest.approx(0.27, abs=0.006)  # home tool x 0.227 + four 1 cm presses
+
+
+def test_cpp_runtime_on_the_fake_board():
+    result = subprocess.run([sys.executable, str(PROJECT_ROOT / "scripts" / "run_arm.py"), "--arm", "fake",
+                             "--runtime", "cpp", "--seconds", "3", "--auto"], capture_output=True, text=True,
+                            timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert "final state: active" in result.stdout
+    assert "ticks in the C++ loop" in result.stdout

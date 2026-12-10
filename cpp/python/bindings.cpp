@@ -13,6 +13,8 @@
 
 #include "rac/board_link.hpp"
 #include "rac/control_core.hpp"
+#include "rac/esp32_hardware.hpp"
+#include "rac/runtime.hpp"
 #include "rac/fake_board.hpp"
 #include "rac/fault_monitor.hpp"
 #include "rac/ik.hpp"
@@ -455,6 +457,81 @@ PYBIND11_MODULE(_core, m) {
       })
       .def_property_readonly("limiter_velocity",
                              [](const rac::ControlCore& c) { return Eigen::VectorXd(c.limiter().velocity()); });
+
+  // ---- Stage 6: the fixed-rate C++ loop (no Python inside it)
+
+  py::class_<rac::OfferTask>(m, "OfferTask")
+      .def(py::init<double, double, int>(), "perception_timeout"_a, "standoff"_a = 0.12, "ik_iterations"_a = 30);
+
+  py::class_<rac::Esp32Hardware>(m, "Esp32Hardware")
+      .def(py::init([](const std::string& port, int baud, const std::vector<int>& zero_raw,
+                       const std::vector<int>& direction, double connect_timeout) {
+             if (zero_raw.size() != direction.size()) throw py::value_error("zero_raw and direction differ in length");
+             std::vector<rac::ServoCalibration> cal;
+             for (std::size_t i = 0; i < zero_raw.size(); ++i) cal.push_back({zero_raw[i], direction[i]});
+             py::gil_scoped_release release;
+             return std::make_unique<rac::Esp32Hardware>(port, baud, std::move(cal), connect_timeout);
+           }),
+           "port"_a, "baud"_a, "zero_raw"_a, "direction"_a, "connect_timeout"_a = 4.0)
+      .def("info", [](const rac::Esp32Hardware& h) {
+        const racp::InfoMsg& i = h.info();
+        py::dict d;
+        d["protocol_version"] = i.protocol_version;
+        d["firmware"] = std::to_string(i.firmware_major) + "." + std::to_string(i.firmware_minor);
+        d["calibrated"] = bool(i.calibrated);
+        d["config_hash"] = i.config_hash;
+        d["ids"] = std::vector<int>(i.ids, i.ids + i.count);
+        return d;
+      });
+
+  py::class_<rac::TimingStats>(m, "TimingStats")
+      .def_readonly("ticks", &rac::TimingStats::ticks)
+      .def_readonly("late_ticks", &rac::TimingStats::late_ticks)
+      .def_readonly("overruns", &rac::TimingStats::overruns)
+      .def_readonly("lateness_p50", &rac::TimingStats::lateness_p50)
+      .def_readonly("lateness_p99", &rac::TimingStats::lateness_p99)
+      .def_readonly("lateness_max", &rac::TimingStats::lateness_max)
+      .def_readonly("compute_p50", &rac::TimingStats::compute_p50)
+      .def_readonly("compute_p99", &rac::TimingStats::compute_p99)
+      .def_readonly("compute_max", &rac::TimingStats::compute_max);
+
+  py::class_<rac::RuntimeSnapshot>(m, "RuntimeSnapshot")
+      .def_property_readonly("q_command", [](const rac::RuntimeSnapshot& s) { return Eigen::VectorXd(s.q_command); })
+      .def_readonly("state", &rac::RuntimeSnapshot::state)
+      .def_readonly("faults", &rac::RuntimeSnapshot::faults)
+      .def_readonly("torque", &rac::RuntimeSnapshot::torque)
+      .def_readonly("now", &rac::RuntimeSnapshot::now);
+
+  py::class_<rac::Runtime>(m, "Runtime")
+      .def(py::init([](const rac::ArmModel& model, double dt, const VecRef& vmax, const VecRef& amax,
+                       const VecRef& jmax, const rac::FaultLimits& faults, const rac::ShieldConfig& shield,
+                       double tracking_delay, rac::Esp32Hardware& hardware, rac::OfferTask& task) {
+             rac::CoreConfig c;
+             c.dt = dt;
+             c.tracking_delay = tracking_delay;
+             c.max_velocity = to_vector(vmax, model.dof(), "max_velocity");
+             c.max_acceleration = to_vector(amax, model.dof(), "max_acceleration");
+             c.max_jerk = to_vector(jmax, model.dof(), "max_jerk");
+             c.faults = faults;
+             c.shield = shield;
+             return std::make_unique<rac::Runtime>(model, c, hardware, task, dt);
+           }),
+           "model"_a, "dt"_a, "max_velocity"_a, "max_acceleration"_a, "max_jerk"_a, "faults"_a, "shield"_a,
+           "tracking_delay"_a, "hardware"_a, "task"_a,
+           py::keep_alive<1, 10>(), py::keep_alive<1, 11>())  // the loop uses the hardware and the task
+      .def("start", &rac::Runtime::start)
+      .def("stop", &rac::Runtime::stop, py::call_guard<py::gil_scoped_release>())
+      .def_property_readonly("running", &rac::Runtime::running)
+      .def("request", &rac::Runtime::request, "event"_a)
+      .def("set_human",
+           [](rac::Runtime& self, const Eigen::MatrixXd& points, double timestamp) {
+             self.set_human(make_human(points, timestamp).points, timestamp);
+           },
+           "points"_a, "timestamp"_a)
+      .def("clear_human", &rac::Runtime::clear_human)
+      .def("snapshot", &rac::Runtime::snapshot)
+      .def("stats", &rac::Runtime::stats)
+      .def_static("now", &rac::Runtime::now);
 
   // ---- Stage 5: laptop <-> board link, and a fake board for running it without hardware
 

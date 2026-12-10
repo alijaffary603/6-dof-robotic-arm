@@ -109,9 +109,14 @@ def main() -> None:
     ap.add_argument("--viewer", action="store_true", help="3D viewer (sim only; macOS: run with mjpython)")
     ap.add_argument("--lunges", action="store_true", help="synthetic hand lunges at the arm now and then")
     ap.add_argument("--log", help="record every control tick to this .jsonl (replay: scripts/replay.py)")
+    ap.add_argument("--runtime", choices=["python", "cpp"], default="python",
+                    help="cpp: the whole 100 Hz loop runs in a C++ thread (fake/real arm, follow task); Python "
+                         "only feeds it the hand and keys")
     args = ap.parse_args()
 
     cfg = load_config()
+    if args.runtime == "cpp":
+        return run_cpp(args, cfg)
     with ExitStack() as stack:
         # ---- arm and clock
         board = None
@@ -277,6 +282,69 @@ def main() -> None:
         print(f"Tick start lateness: p99 {np.percentile(late, 99):.2f} ms, max {late.max():.2f} ms, "
               f"{int(np.sum(late > DT * 1000 / 2))} ticks more than half a period late (soft real-time).")
     print(f"final state: {core.state}")
+
+
+def run_cpp(args, cfg) -> None:
+    """The control loop in C++ (rac::Runtime, 100 Hz). Python feeds the hand at ~30 Hz and reads status."""
+    from robot_assistant.hardware.esp32_arm import Esp32Arm, cpp_runtime_for, fake_board_for
+
+    if args.arm == "sim" or args.task != "follow" or args.log:
+        sys.exit("--runtime cpp runs --arm fake/real with --task follow (no --log yet)")
+    board = None
+    if args.arm == "fake":
+        cfg = pretend_calibrated(cfg)
+        board = fake_board_for(cfg)
+    port = board.port if board else cfg.serial.port
+    if not port:
+        sys.exit("set serial.port in config/robot.yaml")
+    rt, hw = cpp_runtime_for(cfg, port)
+    print(f"board: firmware {hw.info()['firmware']}, servo IDs {hw.info()['ids']}; loop: C++ thread at 100 Hz")
+    with ExitStack() as stack:
+        if args.hand == "camera":
+            from robot_assistant.perception.live import LiveHand
+
+            live = stack.enter_context(LiveHand(args.camera, clock=Esp32Arm.now))
+        path = SyntheticHandPath(center=(0.44, 0.0, 0.25), lunge_every=6.0 if args.lunges else 0)
+        keyboard = stack.enter_context(Keyboard(not args.auto))
+        auto = args.auto or not keyboard.enabled
+        rt.start()
+        stack.callback(rt.stop)
+        if auto:
+            rt.request(RobotEvent.ENABLE)
+        t0, started, last = Esp32Arm.now(), False, None
+        while True:
+            now = Esp32Arm.now()
+            if args.seconds is not None and now - t0 >= args.seconds:
+                break
+            key = keyboard.key()
+            if key in ("q", "Q"):
+                break
+            if key is not None and STATE_KEYS.get(key.lower()) is not None:
+                rt.request(STATE_KEYS[key.lower()])
+            if args.hand == "camera":
+                obs = live.observation()
+            elif args.hand == "synthetic":
+                obs = HumanObservation(points=[path.position(now - t0)], timestamp=now)
+            else:
+                obs = None
+            if obs is None:
+                rt.clear_human()
+            else:
+                rt.set_human(np.asarray(obs.points, dtype=float), obs.timestamp)
+            snap = rt.snapshot()
+            if auto and not started and snap.state == RobotState.READY:
+                rt.request(RobotEvent.START)
+                started = True
+            if snap.state != last:
+                print(f"\n[{now - t0:6.2f} s] {snap.state}" + (f" ({_core.fault.describe(snap.faults)})" if snap.faults else ""))
+                last = snap.state
+            time.sleep(1 / 30)
+    s = rt.stats()
+    print(f"\n{s.ticks} ticks in the C++ loop. Compute: p50 {s.compute_p50:.3f} ms, p99 {s.compute_p99:.3f} ms, "
+          f"max {s.compute_max:.3f} ms (budget 10 ms).")
+    print(f"Tick start lateness: p50 {s.lateness_p50:.2f} ms, p99 {s.lateness_p99:.2f} ms, max {s.lateness_max:.2f} ms; "
+          f"{s.late_ticks} ticks more than half a period late, {s.overruns} overruns (soft real-time).")
+    print(f"final state: {rt.snapshot().state}")
 
 
 if __name__ == "__main__":

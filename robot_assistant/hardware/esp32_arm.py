@@ -34,6 +34,40 @@ class BoardMismatch(RuntimeError):
     pass
 
 
+def check_board_info(info: dict, settings, check_config: bool = True) -> None:
+    """Refuse a board running other firmware, other servo IDs, or limits/calibration other than robot.yaml's."""
+    if info["protocol_version"] != _core.board.PROTOCOL_VERSION:
+        raise BoardMismatch(f"board speaks protocol v{info['protocol_version']}, laptop v"
+                            f"{_core.board.PROTOCOL_VERSION}: re-flash firmware/arm_firmware")
+    if info["ids"] != settings.ids:
+        raise BoardMismatch(f"board servo IDs {info['ids']} != robot.yaml {settings.ids}: re-flash")
+    if check_config and info["config_hash"] != settings.config_hash:
+        raise BoardMismatch("the firmware's limits/calibration don't match robot.yaml: run "
+                            "scripts/gen_firmware_config.py and re-flash firmware/arm_firmware")
+
+
+def cpp_runtime_for(cfg: RobotConfig, port: str, dt: float = 0.01):
+    """The whole control loop in a C++ thread (rac::Runtime) with the reactive offer task: no Python in
+    the loop. Returns (runtime, hardware). Feed the person with runtime.set_human(points, Esp32Arm.now())."""
+    from ..control.core import fault_limits
+    from ..safety.shield import shield_config
+
+    settings = board_settings(cfg)
+    if not settings.calibrated:
+        raise BoardMismatch("servos are not calibrated: run scripts/calibrate_servos.py first")
+    servos = [cfg.servos[n] for n in cfg.joint_names]
+    hw = _core.Esp32Hardware(port, cfg.serial.baud, [s.zero_raw for s in servos], [s.direction for s in servos])
+    check_board_info(hw.info(), settings)
+    n = len(servos)
+    chain = cfg.chain()
+    rt = _core.Runtime(chain._model, dt, np.full(n, cfg.max_joint_speed),
+                       np.full(n, np.radians(cfg.motion.max_acceleration_dps2)),
+                       np.full(n, np.radians(cfg.motion.max_jerk_dps3)), fault_limits(cfg),
+                       shield_config(cfg.safety, cfg.max_joint_speed), cfg.faults.tracking_delay, hw,
+                       _core.OfferTask(cfg.safety.perception_timeout))
+    return rt, hw
+
+
 class Esp32Arm(ArmInterface):
     def __init__(self, cfg: RobotConfig, port: str | None = None, baud: int | None = None,
                  connect_timeout: float = 4.0, check_config: bool = True):
@@ -78,15 +112,7 @@ class Esp32Arm(ArmInterface):
                            "and is serial.port right?")
 
     def _check_board(self, check_config: bool) -> None:
-        info = self.info
-        if info["protocol_version"] != _core.board.PROTOCOL_VERSION:
-            raise BoardMismatch(f"board speaks protocol v{info['protocol_version']}, laptop v"
-                                f"{_core.board.PROTOCOL_VERSION}: re-flash firmware/arm_firmware")
-        if info["ids"] != self.settings.ids:
-            raise BoardMismatch(f"board servo IDs {info['ids']} != robot.yaml {self.settings.ids}: re-flash")
-        if check_config and info["config_hash"] != self.settings.config_hash:
-            raise BoardMismatch("the firmware's limits/calibration don't match robot.yaml: run "
-                                "scripts/gen_firmware_config.py and re-flash firmware/arm_firmware")
+        check_board_info(self.info, self.settings, check_config)
 
     # ---- ArmInterface
 
