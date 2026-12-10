@@ -42,6 +42,19 @@ jobs:
       - run: pip install -e . --no-deps --no-build-isolation
       - run: python -m pytest -q
 
+  windows:
+    name: Windows (build + Python tests)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements-lock.txt
+      - run: pip install -e . --no-deps --no-build-isolation
+      - run: python -m pytest -q
+
   firmware:
     name: Firmware compile
     runs-on: ubuntu-24.04

@@ -19,7 +19,12 @@ rac_set_warnings(rac_protocol)
 
 # The only C++ that does I/O: serial port, board link, and the fake board for dry runs.
 find_package(Threads REQUIRED)
-add_library(rac_io src/serial_port.cpp src/board_link.cpp src/fake_board.cpp src/esp32_hardware.cpp src/runtime.cpp)
+add_library(rac_io src/serial_port.cpp src/board_link.cpp src/esp32_hardware.cpp src/runtime.cpp)
+if(NOT WIN32)
+  # The fake board sits behind a POSIX pseudo-terminal; Windows has no equivalent.
+  target_sources(rac_io PRIVATE src/fake_board.cpp)
+  target_compile_definitions(rac_io PUBLIC RAC_HAVE_FAKE_BOARD=1)
+endif()
 target_include_directories(rac_io PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(rac_io PUBLIC rac_core rac_protocol Threads::Threads)
 set_target_properties(rac_io PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -45,10 +50,11 @@ if(RAC_BUILD_TESTS)
     tests/test_motion_limiter.cpp
     tests/test_protocol.cpp
     tests/test_board_logic.cpp
-    tests/test_board_link.cpp
     tests/test_safety_shield.cpp
-    tests/test_control_core.cpp
-    tests/test_runtime.cpp)
+    tests/test_control_core.cpp)
+  if(NOT WIN32)
+    target_sources(rac_tests PRIVATE tests/test_board_link.cpp tests/test_runtime.cpp)  # need the FakeBoard
+  endif()
   target_link_libraries(rac_tests PRIVATE rac_core rac_io GTest::gtest_main)
   rac_set_warnings(rac_tests)
   include(GoogleTest)

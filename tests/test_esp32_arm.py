@@ -17,6 +17,9 @@ from robot_assistant.safety import HumanObservation
 from robot_assistant.sim.hand_paths import SyntheticHandPath
 from robot_assistant.skills import ScriptedHandover
 
+pytestmark = pytest.mark.skipif(not hasattr(_core, "FakeBoard"), reason="FakeBoard needs a POSIX pseudo-terminal")
+
+
 DT = 0.02
 TICK = 2 * np.pi / 4096  # one encoder step, rad
 

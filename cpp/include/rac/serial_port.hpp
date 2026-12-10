@@ -6,8 +6,9 @@
 
 namespace rac {
 
-/// A raw serial port (POSIX termios): 8N1, no flow control, no line processing.
-/// Throws std::system_error if the port can't be opened or configured.
+/// A raw serial port: 8N1, no flow control, no line processing. POSIX termios on macOS/Linux
+/// (/dev/cu.usbserial-*), Win32 on Windows (COM6, or \\.\COM10 and up). Throws std::system_error if
+/// the port can't be opened or configured.
 class SerialPort {
  public:
   SerialPort(const std::string& path, int baud);
@@ -25,7 +26,7 @@ class SerialPort {
   const std::string& path() const { return path_; }
 
  private:
-  int fd_ = -1;
+  std::intptr_t fd_ = -1;  ///< POSIX file descriptor, or a Win32 HANDLE
   std::string path_;
 };
 

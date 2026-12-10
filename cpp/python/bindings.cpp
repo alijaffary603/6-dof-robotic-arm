@@ -15,7 +15,9 @@
 #include "rac/control_core.hpp"
 #include "rac/esp32_hardware.hpp"
 #include "rac/runtime.hpp"
+#if defined(RAC_HAVE_FAKE_BOARD)
 #include "rac/fake_board.hpp"
+#endif
 #include "rac/fault_monitor.hpp"
 #include "rac/ik.hpp"
 #include "rac/kinematics.hpp"
@@ -633,6 +635,7 @@ PYBIND11_MODULE(_core, m) {
            })
       .def_static("now", &rac::BoardLink::now);
 
+#if defined(RAC_HAVE_FAKE_BOARD)  // POSIX only (pseudo-terminal)
   py::class_<rac::FakeBoard>(m, "FakeBoard")
       .def(py::init([](const std::vector<int>& ids, const std::vector<int>& min_raw, const std::vector<int>& max_raw,
                        const std::vector<int>& speed_raw, bool calibrated, int watchdog_ms, int config_hash,
@@ -667,4 +670,5 @@ PYBIND11_MODULE(_core, m) {
       .def("positions", &rac::FakeBoard::positions)
       .def_property_readonly("state", [](const rac::FakeBoard& f) { return static_cast<int>(f.state()); })
       .def_property_readonly("faults", &rac::FakeBoard::faults);
+#endif
 }

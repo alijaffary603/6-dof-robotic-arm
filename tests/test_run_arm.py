@@ -5,10 +5,13 @@ import sys
 
 import pytest
 
+from robot_assistant import _core
 from robot_assistant.config import PROJECT_ROOT
 
+needs_fake_board = pytest.mark.skipif(not hasattr(_core, "FakeBoard"), reason="FakeBoard needs a POSIX pseudo-terminal")
 
-@pytest.mark.parametrize("arm", ["sim", "fake"])
+
+@pytest.mark.parametrize("arm", ["sim", pytest.param("fake", marks=needs_fake_board)])
 def test_run_arm_reaches_active_and_reports_timing(arm):
     result = subprocess.run([sys.executable, str(PROJECT_ROOT / "scripts" / "run_arm.py"), "--arm", arm,
                              "--seconds", "2.5", "--auto"], capture_output=True, text=True, timeout=60)
@@ -19,6 +22,7 @@ def test_run_arm_reaches_active_and_reports_timing(arm):
     assert "Control compute" in out
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="uses a POSIX pseudo-terminal")
 def test_keyboard_mode_sees_every_key_press():
     """Typed keys reach the runner in order and none are left behind (a buffering bug once delayed
     every key by one press). Runs the script on a pseudo-terminal, like a real terminal session."""
@@ -50,6 +54,7 @@ def test_keyboard_mode_sees_every_key_press():
     assert x_final == pytest.approx(0.27, abs=0.006)  # home tool x 0.227 + four 1 cm presses
 
 
+@needs_fake_board
 def test_cpp_runtime_on_the_fake_board():
     result = subprocess.run([sys.executable, str(PROJECT_ROOT / "scripts" / "run_arm.py"), "--arm", "fake",
                              "--runtime", "cpp", "--seconds", "3", "--auto"], capture_output=True, text=True,

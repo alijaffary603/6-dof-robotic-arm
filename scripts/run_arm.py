@@ -34,11 +34,8 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import os
-import select
 import sys
-import termios
 import time
-import tty
 from collections import deque
 from contextlib import ExitStack
 
@@ -57,7 +54,8 @@ STATE_KEYS = {"e": RobotEvent.ENABLE, "s": RobotEvent.START, "h": RobotEvent.HOL
 
 
 class Keyboard:
-    """Single key presses from the terminal without Enter, or nothing when not interactive."""
+    """Single key presses from the terminal without Enter, or nothing when not interactive.
+    POSIX: cbreak mode + the raw file descriptor. Windows: msvcrt."""
 
     def __init__(self, enabled: bool):
         self.enabled = enabled and sys.stdin.isatty()
@@ -65,21 +63,32 @@ class Keyboard:
         self._queue: deque[str] = deque()
 
     def __enter__(self):
-        if self.enabled:
+        if self.enabled and sys.platform != "win32":
+            import termios
+            import tty
+
             self._saved = termios.tcgetattr(sys.stdin)
             tty.setcbreak(sys.stdin.fileno())
         return self
 
     def __exit__(self, *exc):
         if self._saved is not None:
+            import termios
+
             termios.tcsetattr(sys.stdin, termios.TCSADRAIN, self._saved)
 
     def key(self) -> str | None:
-        """Next key press, or None. Reads the raw file descriptor into our own queue: sys.stdin.read(1)
-        would pull every waiting key into Python's buffer, where select() can't see them, so keys lagged
-        one press behind. Case matters: capitals are state keys in keyboard mode."""
+        """Next key press, or None. On POSIX this reads the raw file descriptor into our own queue:
+        sys.stdin.read(1) would pull every waiting key into Python's buffer, where select() can't see
+        them, so keys lagged one press behind. Case matters: capitals are state keys in keyboard mode."""
         if not self.enabled:
             return None
+        if sys.platform == "win32":
+            import msvcrt
+
+            return msvcrt.getwch() if msvcrt.kbhit() else None
+        import select
+
         if not self._queue and select.select([sys.stdin], [], [], 0)[0]:
             self._queue.extend(os.read(sys.stdin.fileno(), 64).decode(errors="ignore"))
         return self._queue.popleft() if self._queue else None

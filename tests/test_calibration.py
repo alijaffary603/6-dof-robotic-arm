@@ -12,6 +12,9 @@ from robot_assistant import _core
 from robot_assistant.config import DEFAULT_CONFIG_PATH, PROJECT_ROOT, load_config
 from robot_assistant.hardware.esp32_arm import fake_board_for
 
+pytestmark = pytest.mark.skipif(not hasattr(_core, "FakeBoard"), reason="FakeBoard needs a POSIX pseudo-terminal")
+
+
 spec = importlib.util.spec_from_file_location("calibrate_servos", PROJECT_ROOT / "scripts" / "calibrate_servos.py")
 cal = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cal)
