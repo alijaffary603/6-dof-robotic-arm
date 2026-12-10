@@ -109,6 +109,9 @@ def main() -> None:
     ap.add_argument("--viewer", action="store_true", help="3D viewer (sim only; macOS: run with mjpython)")
     ap.add_argument("--lunges", action="store_true", help="synthetic hand lunges at the arm now and then")
     ap.add_argument("--log", help="record every control tick to this .jsonl (replay: scripts/replay.py)")
+    ap.add_argument("--voice", action="store_true",
+                    help="push-to-talk: press v, then say e.g. 'hand me the screwdriver', 'stop', 'resume', "
+                         "'cancel' (needs pip install -e '.[voice]')")
     ap.add_argument("--runtime", choices=["python", "cpp"], default="python",
                     help="cpp: the whole 100 Hz loop runs in a C++ thread (fake/real arm, follow task); Python "
                          "only feeds it the hand and keys")
@@ -193,6 +196,14 @@ def main() -> None:
                   + (f" · t hand me the {tool_name}" if handover is not None else "")
                   if keyboard.enabled else "auto: enable, then start")
 
+        voice = None
+        if args.voice:
+            from robot_assistant.voice.control import VoiceControl
+
+            print("loading the speech model...")
+            voice = VoiceControl(list(cfg.tools or {}))
+            print("voice: press v, then speak")
+
         viewer = None
         if args.viewer:
             if args.arm != "sim":
@@ -218,6 +229,8 @@ def main() -> None:
                 if not teleop.handle_key(key) and key.isupper():
                     event = STATE_KEYS.get(key.lower())  # capitals: the letters drive the arm
             elif key is not None:
+                if voice is not None and key == "v":
+                    print(f"\n[{now - t0:6.2f} s] listening..." if voice.listen() else "\nalready listening")
                 if handover is not None and key == "t":
                     print(f"\n[{now - t0:6.2f} s] hand me the {tool_name}: "
                           + ("ok" if handover.request(tool_name) else f"busy ({handover.phase})"))
@@ -226,6 +239,12 @@ def main() -> None:
                 if event == RobotEvent.ACKNOWLEDGE:
                     arm.clear_faults()
                 core.request(event)
+            if voice is not None:
+                from robot_assistant.voice.control import apply
+
+                for text, command, took in voice.poll():
+                    result = "not understood: ignored" if command is None else apply(command, core.request, handover)
+                    print(f"\n[{now - t0:6.2f} s] heard {text!r} ({took * 1000:.0f} ms) -> {result}")
             if auto and not started and core.state == RobotState.READY:
                 core.request(RobotEvent.START)
                 started = True
