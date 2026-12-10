@@ -56,7 +56,7 @@ class CalibrationError(RuntimeError):
 class Calibrator:
     def __init__(self, link, cfg: RobotConfig, ask: Callable[[str], None], say: Callable[[str], None] = print):
         self.link, self.cfg, self.ask, self.say = link, cfg, ask, say
-        self.ids = [cfg.servos[n].id for n in cfg.joint_names] + [cfg.gripper_servo.id]
+        self.ids = [cfg.servos[n].id for n in cfg.joint_names] + ([cfg.gripper_servo.id] if cfg.gripper_servo else [])
 
     def _poll(self, seconds: float) -> None:
         end = time.monotonic() + seconds
@@ -116,14 +116,14 @@ class Calibrator:
         self.say(f"      gripper: open {opened}, closed {closed}")
         return opened, closed
 
-    def run(self) -> tuple[dict[str, int], tuple[int, int]]:
+    def run(self) -> tuple[dict[str, int], tuple[int, int] | None]:
         self.connect()
         self.say("Torque is off: the arm is limp, support it while you move it. Zero pose: docs/media/zero_pose.png")
         directions = {name: self.joint(i, name) for i, name in enumerate(self.cfg.joint_names)}
-        return directions, self.gripper()
+        return directions, (self.gripper() if self.cfg.gripper_servo else None)
 
 
-def write_calibration(path: Path, directions: dict[str, int], gripper: tuple[int, int]) -> None:
+def write_calibration(path: Path, directions: dict[str, int], gripper: tuple[int, int] | None) -> None:
     """Fill in the servos section of robot.yaml in place, keeping its comments and layout."""
     text = path.read_text()
     for name, direction in directions.items():
@@ -131,6 +131,9 @@ def write_calibration(path: Path, directions: dict[str, int], gripper: tuple[int
         text, n = re.subn(pattern, rf"\1, zero: {MIDDLE}, direction: {direction}}}", text, flags=re.M)
         if n != 1:
             raise CalibrationError(f"couldn't find servos.{name} in {path}")
+    if gripper is None:  # no gripper servo (`gripper: null`): nothing to write for it
+        path.write_text(text)
+        return
     opened, closed = gripper
     text, n = re.subn(r"^(\s+gripper:\s*\{id: \d+), open: [^,]+, closed: [^}]+\}",
                       rf"\1, open: {opened}, closed: {closed}}}", text, flags=re.M)

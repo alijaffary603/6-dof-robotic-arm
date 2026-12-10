@@ -132,7 +132,8 @@ servos:
   elbow:       {id: 3, zero: null, direction: null}
   wrist_pitch: {id: 4, zero: null, direction: null}
   wrist_roll:  {id: 5, zero: null, direction: null}
-  gripper:     {id: 6, open: null, closed: null}
+  gripper: null              # gripper being redesigned: the board drives the 5 arm joints only. When it's back:
+                             # gripper: {id: 6, open: null, closed: null}   then calibrate it and re-flash.
 
 serial:
   port: null                 # e.g. /dev/cu.usbserial-0001  (run: ls /dev/cu.usb*)

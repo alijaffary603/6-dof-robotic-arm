@@ -467,14 +467,14 @@ PYBIND11_MODULE(_core, m) {
 
   py::class_<rac::Esp32Hardware>(m, "Esp32Hardware")
       .def(py::init([](const std::string& port, int baud, const std::vector<int>& zero_raw,
-                       const std::vector<int>& direction, double connect_timeout) {
+                       const std::vector<int>& direction, double connect_timeout, bool gripper) {
              if (zero_raw.size() != direction.size()) throw py::value_error("zero_raw and direction differ in length");
              std::vector<rac::ServoCalibration> cal;
              for (std::size_t i = 0; i < zero_raw.size(); ++i) cal.push_back({zero_raw[i], direction[i]});
              py::gil_scoped_release release;
-             return std::make_unique<rac::Esp32Hardware>(port, baud, std::move(cal), connect_timeout);
+             return std::make_unique<rac::Esp32Hardware>(port, baud, std::move(cal), connect_timeout, gripper);
            }),
-           "port"_a, "baud"_a, "zero_raw"_a, "direction"_a, "connect_timeout"_a = 4.0)
+           "port"_a, "baud"_a, "zero_raw"_a, "direction"_a, "connect_timeout"_a = 4.0, "gripper"_a = true)
       .def("info", [](const rac::Esp32Hardware& h) {
         const racp::InfoMsg& i = h.info();
         py::dict d;

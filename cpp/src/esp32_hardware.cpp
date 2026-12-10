@@ -14,8 +14,8 @@ constexpr double kResendS = 0.2;
 }  // namespace
 
 Esp32Hardware::Esp32Hardware(const std::string& port, int baud, std::vector<ServoCalibration> joints,
-                             double connect_timeout)
-    : link_(port, baud), cal_(std::move(joints)) {
+                             double connect_timeout, bool gripper)
+    : link_(port, baud), cal_(std::move(joints)), gripper_(gripper) {
   if (cal_.empty() || cal_.size() + 1 > racp::kMaxServos) throw std::invalid_argument("bad number of joints");
   goals_.reserve(racp::kMaxServos);
   // Opening the port may reset the ESP32 (USB auto-reset), so keep saying hello.
@@ -29,9 +29,10 @@ Esp32Hardware::Esp32Hardware(const std::string& port, int baud, std::vector<Serv
     link_.poll(20);
     if (link_.info() && link_.telemetry()) {
       info_ = *link_.info();
-      if (info_.count != cal_.size() + 1) {
+      const std::size_t expected = cal_.size() + (gripper_ ? 1 : 0);
+      if (info_.count != expected) {
         throw std::runtime_error("the board drives " + std::to_string(info_.count) + " servos, expected " +
-                                 std::to_string(cal_.size() + 1) + " (joints + gripper)");
+                                 std::to_string(expected) + (gripper_ ? " (joints + gripper)" : " (joints)"));
       }
       return;
     }
@@ -63,7 +64,7 @@ bool Esp32Hardware::read(double /*now*/, Reading& out) {
     r.valid = (s.flags & racp::kServoValid) != 0;
     torque = torque && (s.flags & racp::kServoTorque);
   }
-  if (!have_gripper_ && (m.servo[cal_.size()].flags & racp::kServoValid)) {
+  if (gripper_ && !have_gripper_ && (m.servo[cal_.size()].flags & racp::kServoValid)) {
     gripper_raw_ = m.servo[cal_.size()].position;  // hold the gripper where it is
     have_gripper_ = true;
   }
@@ -97,13 +98,13 @@ void Esp32Hardware::write(const JointVector& q, bool torque) {
     last_torque_send_ = now;
   }
   want_torque_ = torque;
-  if (state != racp::BoardState::kFollowing || !have_gripper_) return;  // the board would refuse it
+  if (state != racp::BoardState::kFollowing || (gripper_ && !have_gripper_)) return;  // the board would refuse it
   goals_.clear();
   for (std::size_t i = 0; i < cal_.size(); ++i) {
     const double raw = cal_[i].zero_raw + cal_[i].direction * q[static_cast<Eigen::Index>(i)] * kTicksPerRad;
     goals_.push_back(static_cast<std::uint16_t>(std::clamp(std::lround(raw), 0L, 4095L)));
   }
-  goals_.push_back(gripper_raw_);
+  if (gripper_) goals_.push_back(gripper_raw_);
   link_.send_positions(goals_);
 }
 

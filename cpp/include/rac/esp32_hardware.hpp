@@ -15,11 +15,12 @@ struct ServoCalibration {
 };
 
 /// The real arm (or a FakeBoard) for the C++ Runtime: the same job as robot_assistant.hardware.Esp32Arm,
-/// without Python in the loop. Servos 0..n-1 are the arm joints, servo n is the gripper (held where it is).
+/// without Python in the loop. Servos 0..n-1 are the arm joints; with `gripper`, servo n is the gripper
+/// (held where it is). Without it (e.g. while the gripper is being redesigned) the board drives the joints only.
 class Esp32Hardware : public HardwareInterface {
  public:
   Esp32Hardware(const std::string& port, int baud, std::vector<ServoCalibration> joints,
-                double connect_timeout = 4.0);
+                double connect_timeout = 4.0, bool gripper = true);
 
   bool read(double now, Reading& out) override;
   void write(const JointVector& q, bool torque) override;
@@ -34,6 +35,7 @@ class Esp32Hardware : public HardwareInterface {
   std::vector<std::uint16_t> goals_;  // reused every tick: capacity reserved once, no allocation
   double last_torque_send_ = -1e9;
   bool want_torque_ = false;
+  bool gripper_ = true;
   bool have_gripper_ = false;
   std::uint16_t gripper_raw_ = 2048;
 };

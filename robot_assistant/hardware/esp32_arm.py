@@ -56,7 +56,8 @@ def cpp_runtime_for(cfg: RobotConfig, port: str, dt: float = 0.01):
     if not settings.calibrated:
         raise BoardMismatch("servos are not calibrated: run scripts/calibrate_servos.py first")
     servos = [cfg.servos[n] for n in cfg.joint_names]
-    hw = _core.Esp32Hardware(port, cfg.serial.baud, [s.zero_raw for s in servos], [s.direction for s in servos])
+    hw = _core.Esp32Hardware(port, cfg.serial.baud, [s.zero_raw for s in servos], [s.direction for s in servos],
+                             gripper=cfg.gripper_servo is not None)
     check_board_info(hw.info(), settings)
     n = len(servos)
     chain = cfg.chain()
@@ -132,10 +133,8 @@ class Esp32Arm(ArmInterface):
             for board_bit, laptop_bit in _BOARD_TO_LAPTOP_FAULT.items():
                 if board_faults & board_bit:
                     extra = (extra & ~_core.fault.SERVO_ERROR) | laptop_bit
-        if self.gripper_servo.calibrated and t["valid"][n]:
-            gripper = self.gripper_servo.to_opening(raw[n])
-        else:
-            gripper = None
+        g = self.gripper_servo
+        gripper = g.to_opening(raw[n]) if g is not None and g.calibrated and t["valid"][n] else None
         return ArmMeasurement(
             stamp=t["received_at"],
             position=np.array([s.to_rad(r) for s, r in zip(self.joint_servos, raw[:n])]),
@@ -173,8 +172,12 @@ class Esp32Arm(ArmInterface):
             return  # disabled or holding: the board would refuse it anyway
         q = self.chain.clamp(np.asarray(q, dtype=float))
         goals = [s.to_raw(qi) for s, qi in zip(self.joint_servos, q)]
-        if gripper is not None and self.gripper_servo.calibrated:
-            self._gripper_raw = self.gripper_servo.to_raw(gripper)
+        g = self.gripper_servo
+        if g is None:  # no gripper servo on the bus
+            self.link.send_positions(goals)
+            return
+        if gripper is not None and g.calibrated:
+            self._gripper_raw = g.to_raw(gripper)
         if self._gripper_raw is None:  # until told otherwise, hold the gripper where it is
             self._gripper_raw = self.link.telemetry()["position"][len(goals)]
         self.link.send_positions(goals + [self._gripper_raw])
@@ -216,7 +219,8 @@ def fake_board_for(cfg: RobotConfig, start_q: np.ndarray | None = None, **kwargs
         sv = cfg.servos[name]
         start.append(float(sv.to_raw(qi)) if sv.calibrated else 2048.0)
     g = cfg.gripper_servo
-    start.append(float(g.to_raw(1.0)) if g.calibrated else 2048.0)
+    if g is not None:
+        start.append(float(g.to_raw(1.0)) if g.calibrated else 2048.0)
     return _core.FakeBoard(ids=s.ids, min_raw=s.min_raw, max_raw=s.max_raw, speed_raw=s.speed_raw,
                            calibrated=s.calibrated, watchdog_ms=s.watchdog_ms, config_hash=s.config_hash,
                            start_raw=start, **kwargs)

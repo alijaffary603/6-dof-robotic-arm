@@ -41,7 +41,7 @@ class BoardSettings:
 
 
 def board_settings(cfg: RobotConfig) -> BoardSettings:
-    if cfg.servos is None or cfg.gripper_servo is None:
+    if cfg.servos is None:
         raise ValueError("robot.yaml has no `servos` section (bus IDs and calibration)")
     speed = int(round(cfg.max_joint_speed_dps * BusServoConfig.TICKS_PER_REV / 360.0 * SPEED_HEADROOM))
     names, ids, lo, hi = [], [], [], []
@@ -56,16 +56,17 @@ def board_settings(cfg: RobotConfig) -> BoardSettings:
         else:
             lo.append(0)
             hi.append(RAW_MAX)
-    g = cfg.gripper_servo
-    names.append("gripper")
-    ids.append(g.id)
-    if g.calibrated:
-        lo.append(int(min(g.open_raw, g.closed_raw)))
-        hi.append(int(max(g.open_raw, g.closed_raw)))
-    else:
-        lo.append(0)
-        hi.append(RAW_MAX)
-    calibrated = all(s.calibrated for s in cfg.servos.values()) and g.calibrated
+    g = cfg.gripper_servo  # None: no gripper servo on the bus (the board then drives the arm joints only)
+    if g is not None:
+        names.append("gripper")
+        ids.append(g.id)
+        if g.calibrated:
+            lo.append(int(min(g.open_raw, g.closed_raw)))
+            hi.append(int(max(g.open_raw, g.closed_raw)))
+        else:
+            lo.append(0)
+            hi.append(RAW_MAX)
+    calibrated = all(s.calibrated for s in cfg.servos.values()) and (g is None or g.calibrated)
     return BoardSettings(names, ids, lo, hi, [speed] * len(ids), calibrated)
 
 

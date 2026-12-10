@@ -96,12 +96,13 @@ class Keyboard:
 
 def pretend_calibrated(cfg):
     """For --arm fake with an uncalibrated robot.yaml: a made-up calibration, so the path can run."""
-    if cfg.servos and all(s.calibrated for s in cfg.servos.values()) and cfg.gripper_servo.calibrated:
+    g = cfg.gripper_servo
+    if cfg.servos and all(s.calibrated for s in cfg.servos.values()) and (g is None or g.calibrated):
         return cfg
     servos = {n: BusServoConfig(id=s.id, zero_raw=2048, direction=1) for n, s in cfg.servos.items()}
     print("note: robot.yaml isn't calibrated yet; the fake board uses a made-up calibration")
-    return dataclasses.replace(cfg, servos=servos,
-                               gripper_servo=GripperServoConfig(cfg.gripper_servo.id, open_raw=1500, closed_raw=2600))
+    gripper = None if g is None else GripperServoConfig(g.id, open_raw=1500, closed_raw=2600)
+    return dataclasses.replace(cfg, servos=servos, gripper_servo=gripper)
 
 
 def main() -> None:

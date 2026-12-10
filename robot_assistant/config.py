@@ -339,7 +339,8 @@ def _bus_servos(section: dict | None, joint_names: list[str]) -> dict[str, BusSe
 
 
 def _gripper_servo(section: dict | None) -> GripperServoConfig | None:
-    if not section or "gripper" not in section:
+    """None when there is no gripper servo (`gripper: null`, e.g. while the gripper is being redesigned)."""
+    if not section or section.get("gripper") is None:
         return None
     g = section["gripper"]
     return GripperServoConfig(id=int(g["id"]), open_raw=_optional_int(g.get("open")),

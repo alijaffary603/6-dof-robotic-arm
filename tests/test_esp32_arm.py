@@ -29,7 +29,7 @@ def calibrated_cfg(real_cfg):
     """The real arm's config as it will look after scripts/calibrate_servos.py."""
     servos = {name: BusServoConfig(id=s.id, zero_raw=2048, direction=1 if i % 2 == 0 else -1)
               for i, (name, s) in enumerate(real_cfg.servos.items())}
-    gripper = GripperServoConfig(id=real_cfg.gripper_servo.id, open_raw=1500, closed_raw=2600)
+    gripper = GripperServoConfig(id=6, open_raw=1500, closed_raw=2600)
     return dataclasses.replace(real_cfg, servos=servos, gripper_servo=gripper)
 
 
@@ -151,6 +151,18 @@ def test_soft_stop_holds_position_instead_of_dropping_the_arm(rig):
     rig.board.set_soft_stop(False)
     assert rig.arm.clear_faults()
     assert rig.run(1.0, RobotEvent.ACKNOWLEDGE, until=lambda: rig.core.state == RobotState.READY)
+
+
+def test_works_without_a_gripper_servo(calibrated_cfg):
+    """While the gripper is being redesigned: the board drives the 5 arm joints only."""
+    cfg = dataclasses.replace(calibrated_cfg, gripper_servo=None)
+    rig = Rig(cfg, fake_board_for(cfg))
+    assert rig.arm.info["ids"] == [1, 2, 3, 4, 5]
+    assert rig.run(2.0, RobotEvent.ENABLE, until=lambda: rig.core.state == RobotState.READY)
+    rig.run(2.0, RobotEvent.START)
+    assert rig.core.state == RobotState.ACTIVE
+    assert not any(o.faults.any() for o in rig.outputs)
+    assert rig.arm.measure(rig.arm.now()).gripper is None
 
 
 def test_low_battery_faults(rig):

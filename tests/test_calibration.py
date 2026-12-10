@@ -60,12 +60,30 @@ class Person:
 
 
 def test_calibration_finds_every_direction_and_the_gripper_range(real_cfg):
-    board = fake_board_for(real_cfg)
+    import dataclasses
+
+    from robot_assistant.config import GripperServoConfig
+
+    cfg = dataclasses.replace(real_cfg, gripper_servo=GripperServoConfig(id=6))
+    board = fake_board_for(cfg)
     link = _core.BoardLink(board.port, 115200)
-    person = Person(board, real_cfg)
-    directions, (opened, closed) = cal.Calibrator(link, real_cfg, ask=person, say=lambda _: None).run()
+    person = Person(board, cfg)
+    directions, (opened, closed) = cal.Calibrator(link, cfg, ask=person, say=lambda _: None).run()
     assert directions == TRUE_DIRECTION
     assert (opened, closed) == (1400, 2700)
+
+
+def test_calibration_without_a_gripper_servo(real_cfg):
+    import dataclasses
+
+    cfg = dataclasses.replace(real_cfg, gripper_servo=None)
+    board = fake_board_for(cfg)
+    link = _core.BoardLink(board.port, 115200)
+    person = Person(board, cfg)
+    directions, gripper = cal.Calibrator(link, cfg, ask=person, say=lambda _: None).run()
+    assert directions == TRUE_DIRECTION
+    assert gripper is None
+    assert not any("Gripper" in p for p in person.log)
 
 
 def test_calibration_refuses_mismatched_servo_ids(real_cfg):
@@ -83,9 +101,13 @@ def test_calibration_refuses_mismatched_servo_ids(real_cfg):
 
 
 def test_writing_the_calibration_keeps_robot_yaml_valid(tmp_path):
+    import re
+
     path = tmp_path / "robot.yaml"
     shutil.copy(DEFAULT_CONFIG_PATH, path)
     # The CAD file path in robot.yaml is relative to the project root, which load_config resolves.
+    gripper_line = "  gripper:     {id: 6, open: null, closed: null}"
+    path.write_text(re.sub(r"^  gripper: null.*$", gripper_line, path.read_text(), flags=re.M))  # with a gripper
     cal.write_calibration(path, TRUE_DIRECTION, (1400, 2700))
     cfg = load_config(path)
     for name, d in TRUE_DIRECTION.items():
@@ -93,3 +115,12 @@ def test_writing_the_calibration_keeps_robot_yaml_valid(tmp_path):
         assert cfg.servos[name].direction == d
     assert (cfg.gripper_servo.open_raw, cfg.gripper_servo.closed_raw) == (1400, 2700)
     assert "# Bus servos, by joint" in path.read_text()  # comments survive
+
+
+def test_writing_the_calibration_without_a_gripper(tmp_path):
+    path = tmp_path / "robot.yaml"
+    shutil.copy(DEFAULT_CONFIG_PATH, path)  # the real file: gripper: null right now
+    cal.write_calibration(path, TRUE_DIRECTION, None)
+    cfg = load_config(path)
+    assert cfg.gripper_servo is None
+    assert all(cfg.servos[n].calibrated for n in TRUE_DIRECTION)
