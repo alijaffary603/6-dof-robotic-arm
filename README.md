@@ -85,7 +85,7 @@ streaming app and pass its URL: `--camera http://<phone-ip>:<port>/video`.
 | `robot_assistant/safety/shield.py` | Safety shield: joint limits, workspace, stop zone, distance-based closing-speed limit, blind-mode crawl. |
 | `robot_assistant/skills/` | `handover_task.py`: the full handover (rack → offer → grab detection → release → home). `handover.py`: follow-the-hand baseline. `teleop.py`: keyboard driving. |
 | `robot_assistant/perception/` | Threaded camera, hand tracking + open/closed palm, palm position in the robot frame from one calibrated camera, One Euro smoothing, stereo triangulation. |
-| `firmware/` | `arm_firmware` (the arm), `st3215_set_id`, `st3215_bringup`; legacy PCA9685 firmware (do not flash). See [firmware/README.md](firmware/README.md). |
+| `firmware/` | `arm_firmware` (the arm), the [bench-tested General Driver setup sketch](firmware/general_driver_setup/README.md), `st3215_set_id`, `st3215_bringup`; legacy PCA9685 firmware (do not flash). See [firmware/README.md](firmware/README.md). |
 | `scripts/` | Demos and tools. |
 | `tests/` | Unit + end-to-end simulation tests. |
 
@@ -133,7 +133,9 @@ this has run on the real arm yet.
    started. If the laptop stalls anyway, the board's watchdog holds the arm within 200 ms.
 
 ## Bring-up on the real arm
-Step by step in [firmware/README.md](firmware/README.md#first-hardware-contact): power through a fuse → servo IDs →
+For the actual Waveshare General Driver for Robots, see the [bench setup guide](firmware/general_driver_setup/README.md)
+and [measured bring-up record](docs/hardware-bringup-log.md). For the full arm, the staged plan in
+[firmware/README.md](firmware/README.md#first-hardware-contact) continues: power through a fuse → servo IDs →
 flash `arm_firmware` → `scripts/calibrate_servos.py` → re-flash → `--check` after a power cycle → `run_arm.py --arm real`
 (enable and hold first, motion later). Camera setup: [docs/perception.md](docs/perception.md).
 

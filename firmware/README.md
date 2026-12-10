@@ -2,6 +2,7 @@
 
 | Directory | Target | Status |
 |---|---|---|
+| `general_driver_setup/` | Actual Waveshare General Driver for Robots + ST3215 | **Bench-tested on hardware.** One-servo setup sketch: full bus scan, guarded ID assignment, and slow encoder centering. See its [README](general_driver_setup/README.md) and [bring-up record](../docs/hardware-bringup-log.md). |
 | `st3215_bringup/` | Waveshare Servo Driver with ESP32 + Feetech ST3215 | **Read-only first-contact tool.** Compiles (0 warnings); not yet run on hardware. Never moves a servo. |
 | `st3215_set_id/` | same | **Gives each servo its own bus ID**, one servo at a time. Refuses unless exactly one servo answers; verifies the new ID afterwards. Writes only the ID register; never moves a servo. Compiles (0 warnings); not yet run on hardware. |
 | `arm_firmware/` | same | **The arm's firmware.** Talks to the laptop ([docs/protocol.md](../docs/protocol.md)); limits, watchdog, soft stop and servo health checks run on the board itself. Its rules are `protocol/src/rac_board.cpp`, unit-tested on the laptop. Settings in `arm_config.h`, generated from robot.yaml. Compiles (0 warnings); not yet run on hardware. |
@@ -28,6 +29,12 @@ the pins (servo bus on `Serial1`, RX = GPIO 18, TX = GPIO 19, 1 Mbps) come from 
 source for this board. See [docs/hardware.md](../docs/hardware.md).
 
 ## First hardware contact
+
+**For the actual General Driver for Robots board on the bench**, use
+[`general_driver_setup/`](general_driver_setup/README.md). The sequence below was
+written for the earlier Servo Driver with ESP32 assumption. Both use the ST3215
+bus pins, but their power connectors differ.
+
 1. **Power:** wire the 3S LiPo through a fuse (and the e-stop switch, once you have it) to the board.
    See "Power" in `docs/hardware.md` before connecting anything.
 2. **Servo IDs** (they all ship as ID 1). Flash `st3215_set_id`, open the monitor, then for each servo:

@@ -13,6 +13,7 @@ data/videos/
 
 # CMake / scikit-build output
 build/
+.pio/
 
 # Compiled extension (built by pip install -e .), OS junk
 *.so

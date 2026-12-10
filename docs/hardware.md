@@ -49,7 +49,32 @@ mass estimates:
 At the home and handover poses the load is much lower (200 g tool: shoulder 0.47, elbow 1.31 N·m).
 Keep handed objects at ≤ 200 g, or limit the poses, until the masses are weighed and holding current is measured.
 
-## Waveshare Servo Driver with ESP32
+## Waveshare General Driver for Robots (actual bench board)
+
+The physical board was confirmed during bring-up on 2026-12-10. It is the
+**General Driver for Robots**, not the smaller Servo Driver with ESP32 assumed in
+the original software notes. Its ESP32-WROOM-32 talks to the ST3215 bus through
+`Serial1` at 1 Mbps, RX GPIO 18 and TX GPIO 19. The working USB serial port was
+`COM6` on the Windows setup. The board has an XH2.54 DC 7–13 V input, an external
+power switch, D/V/G bus servo ports, and separate USB and LIDAR Type-C ports.
+The USB port can run the ESP32 while the servo supply is switched off.
+
+Waveshare rates the bus servo power path at **5 A continuous** and gives five
+ST3215 servos as an example, provided they are not stalled together. Our six-servo
+arm needs a power-distribution check before all servos operate together. The
+[bench results](hardware-bringup-log.md) and
+[setup sketch](../firmware/general_driver_setup/README.md) record the first five
+servo IDs and encoder center readings.
+
+Sources: [General Driver for Robots](https://www.waveshare.com/wiki/General_Driver_for_Robots),
+[Waveshare ST3215 example](https://www.waveshare.com/wiki/Tutorial_III%3A_ST3215_Serial_Bus_Servo_Control_Demo).
+
+## Earlier board assumption: Servo Driver with ESP32
+
+The following table describes the board originally selected in the software notes.
+Its USB connector and power jack details do **not** apply to the actual General
+Driver on the bench.
+
 | Property | Value | Source |
 |---|---|---|
 | Controller | ESP32 (exact module not stated: **unconfirmed**, check the board) | Waveshare docs |
@@ -87,10 +112,11 @@ ruined or dangerous. Until the firmware enforces it:
 - Charge with a balance charger in 3S LiPo mode, in a LiPo-safe bag, never unattended. Store at about
   3.8 V per cell (11.4 V). Stop using a pack that swells.
 
-**Wiring:** battery XT60 → inline fuse → e-stop switch (once built) → 5.5 × 2.1 mm barrel plug → board.
-Barrel jacks are typically rated around 5 A, which matches the board. If the measured current needs
-more than 5 A, feed the servos through a separate fused power distribution board and use the Waveshare
-board only for data. Measure first: the servos report their own current.
+**Wiring for the actual General Driver:** battery XT60 → inline fuse → e-stop switch
+(once built) → correctly polarized XH2.54 power input → board. The board's servo
+power path is rated for 5 A continuous. If the six-servo arm needs more, use a
+separately fused servo power distribution path and retain the General Driver for
+data. Measure current under realistic load before choosing that design.
 
 ## Emergency stop (design, not yet built)
 The ST3215 has **no brake**. Cutting power drops the arm under gravity. The gear train resists back-driving somewhat, but how much is **unknown, so measure it**.
