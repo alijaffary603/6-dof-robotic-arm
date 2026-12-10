@@ -161,7 +161,7 @@ def test_low_battery_faults_and_blocks_enabling(real_cfg):
     rig = Rig(real_cfg)
 
     def low(meas):
-        meas.voltage_v = np.full(len(meas.position), 10.0)
+        meas.voltage_v = np.full(len(meas.position), real_cfg.faults.min_voltage - 0.3)
         return meas
 
     rig.hook = low

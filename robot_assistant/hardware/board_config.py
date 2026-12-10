@@ -28,7 +28,7 @@ class BoardSettings:
     speed_raw: list[int]  # ticks/s
     calibrated: bool
     watchdog_ms: int = 200
-    min_voltage_dv: int = 100  # firmware's own floor; the laptop holds at a stricter 10.5 V
+    min_voltage_dv: int = 93  # firmware's own floor, as the servos report it; the laptop holds earlier (faults.min_voltage)
     max_temperature_c: int = 70
 
     @property

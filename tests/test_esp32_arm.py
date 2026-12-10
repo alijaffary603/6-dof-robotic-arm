@@ -151,8 +151,8 @@ def test_soft_stop_holds_position_instead_of_dropping_the_arm(rig):
 
 
 def test_low_battery_faults(rig):
-    rig.board.set_voltage_dv(102)  # 10.2 V: above the firmware's 10.0 V floor, below the laptop's 10.5 V
-    while rig.arm.measure(rig.arm.now()).voltage_v[0] > 10.3:  # wait for telemetry that shows it
+    rig.board.set_voltage_dv(95)  # 9.5 V reported: above the firmware's 9.3 V floor, below the laptop's 9.7 V
+    while rig.arm.measure(rig.arm.now()).voltage_v[0] > 9.6:  # wait for telemetry that shows it
         rig.arm.link.poll(10)
     rig.run(0.5, RobotEvent.ENABLE)
     assert rig.core.state == RobotState.FAULT

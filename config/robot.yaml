@@ -100,7 +100,10 @@ faults:                      # fault monitor thresholds: any of these -> Fault, 
                              # back + servo response). Measure on the arm: telemetry last_seq gives round trips.
   max_temperature_c: 65      # ST3215 (verify its own cutoff on the real servos)
   max_current_a: 2.0         # per servo; stall is 2.7 A
-  min_voltage: 10.5          # V: 3.5 V/cell on the 3S LiPo. Below this, stop and charge.
+  min_voltage: 9.7           # V AS THE SERVOS REPORT IT. Goal: stop at 3.5 V/cell = 10.5 V at the pack. On the
+                             # bench (docs/hardware-bringup-log.md) the servos read ~0.8 V below the pack (11.31 V
+                             # pack, 10.4-10.6 V reported), so 10.5 V would fault on a healthy pack. PROVISIONAL:
+                             # measure pack vs servo voltage with a multimeter, then set this to 10.5 minus that gap.
   max_voltage: 12.9          # V: a full 3S pack is 12.6 V
   servo_status_mask: 0xFF    # which ST3215 status bits count as errors (check on hardware)
 

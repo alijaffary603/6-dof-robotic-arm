@@ -107,8 +107,10 @@ The team's supply is a 3-cell LiPo: 11.1 V nominal, 12.6 V full. Facts and what 
 ruined or dangerous. Until the firmware enforces it:
 - Plug a LiPo voltage alarm (buzzer) into the balance lead and stop at **3.5 V per cell (10.5 V)**.
   Never go below 3.0 V per cell (9.0 V).
-- The servos report their supply voltage (register 62), and `st3215_bringup` prints it. The Stage 5
-  firmware turns this into a fault: stop and hold below a threshold, refuse to start on a low pack.
+- The servos report their supply voltage (register 62). The laptop faults below `faults.min_voltage` and the
+  firmware holds below its own lower floor (9.3 V). **Both are in servo-reported volts**, which on the bench read
+  about 0.8 V below the pack (see [the bring-up log](hardware-bringup-log.md)). The thresholds stay provisional
+  (9.7 V reported ≈ 10.5 V at the pack) until pack and servo-bus voltage are measured with a multimeter.
 - Charge with a balance charger in 3S LiPo mode, in a LiPo-safe bag, never unattended. Store at about
   3.8 V per cell (11.4 V). Stop using a pack that swells.
 

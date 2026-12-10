@@ -17,8 +17,8 @@ inline racp::BoardConfig make_board_config() {
   c.ids[5] = 6;  c.min_raw[5] = 0;  c.max_raw[5] = 4095;  c.speed_raw[5] = 1280;  // gripper
   c.calibrated = false;
   c.watchdog_ms = 200;
-  c.min_voltage_dv = 100;
+  c.min_voltage_dv = 93;
   c.max_temperature_c = 70;
-  c.config_hash = 0x8C76;
+  c.config_hash = 0x337B;
   return c;
 }
