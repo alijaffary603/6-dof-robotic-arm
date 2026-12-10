@@ -386,7 +386,7 @@ def three_controllers(cfg, out, sc):
                 k = panel_w / 480
                 for i, text in enumerate((labels[r["name"]], f"mean error so far: {err:4.1f} cm", r["status"])):
                     org = (int(8 * k), int(22 * k * (i + 1)))
-                    cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, 0.55 * k, (0, 0, 0), 4, cv2.LINE_AA)
+                    cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, 0.55 * k, (0, 0, 0), 3, cv2.LINE_AA)
                     cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, 0.55 * k, (255, 255, 255), 1, cv2.LINE_AA)
                 panels.append(img)
             frame = np.hstack(panels)

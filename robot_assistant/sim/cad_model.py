@@ -178,7 +178,14 @@ def build_cad_model(cfg: RobotConfig, *, human_hand: bool = True, target_marker:
         # Visual-only tools (mocap bodies, no collisions): sim/handover_world.py decides who holds them.
         # Frame: origin at the grasp point, +z toward the handle's end.
         for tool in cfg.tools.values():
-            body = spec.worldbody.add_body(name=f"tool_{tool.name}", mocap=True, pos=list(tool.grasp))
+            # In the rack: +z (toward the handle) along the tool's axis (tilted down, handle outward).
+            z = tool.axis
+            x = np.cross([0.0, 1.0, 0.0], z) if abs(z[1]) < 0.9 else np.cross([1.0, 0.0, 0.0], z)
+            x /= np.linalg.norm(x)
+            quat = np.zeros(4)
+            mujoco.mju_mat2Quat(quat, np.column_stack([x, np.cross(z, x), z]).ravel())
+            body = spec.worldbody.add_body(name=f"tool_{tool.name}", mocap=True, pos=list(tool.grasp),
+                                           quat=quat.tolist())
             body.add_geom(type=mujoco.mjtGeom.mjGEOM_CAPSULE, size=[0.013, 0, 0],
                           fromto=[0, 0, 0.015, 0, 0, tool.handle], rgba=[0.9, 0.35, 0.1, 1], contype=0, conaffinity=0)
             body.add_geom(type=mujoco.mjtGeom.mjGEOM_CAPSULE, size=[0.003, 0, 0],

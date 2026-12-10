@@ -10,7 +10,8 @@ Each episode:
 Action: a correction to the predictive controller's offer point, in [-1, 1]^3 (x max_offset = 3 cm).
 Reward (per tick): minus the distance between the gripper and where it SHOULD be for the hand's true
 position (the same ground truth scripts/evaluate.py scores), normalized by 5 cm; minus a small cost on
-large or jerky corrections; minus a penalty whenever the shield had to refuse a move toward the person.
+large or jerky corrections; minus a penalty whenever the shield had to refuse a move toward the person;
+and a fault (which ends the episode) costs more than all the ticks it would have saved.
 The policy only sees what the real robot knows (camera observation, Kalman filter, joint reference);
 the ground truth is used only in the reward.
 """
@@ -101,6 +102,11 @@ class HandoverResidualEnv(gym.Env):
             - 1.0 * refused
         obs = self.task.observation(self.core.q_ref, self.hand, self.arm.time)
         faulted = self.core.state == RobotState.FAULT
+        if faulted:
+            # Ending the episode early must never pay: every tick's reward is negative, so without this a
+            # fault would SAVE the policy the rest of the episode's costs. Charge more than any remaining
+            # stretch of ticks could cost (2 per tick is worse than a realistic tick ever is).
+            reward -= 2.0 * (EPISODE_TICKS - self.ticks + 1)
         truncated = self.ticks >= EPISODE_TICKS
         info = {"error": error, "refused": refused}
         return obs, float(reward), faulted, truncated, info

@@ -242,7 +242,34 @@ never drop a tool. Voice issues the same commands as the keyboard, so states and
 is a convenience, not a safety function. On synthesized speech: about 0.27 s to transcribe, acted on about 0.4 s after
 the speaker stops.
 
-### Stage 8: reinforcement learning, only after Stages 2–6.
+### Stage 8: reinforcement learning (started in simulation, at the team's request; the real arm is not involved)
+**Baseline 3, residual PPO** (`learning/residual.py`, `learning/env.py`, `scripts/train_rl.py`): a small network
+(2×64) adds at most 3 cm of correction to the predictive controller's offer point. Like any task it goes through
+ControlCore, so a hostile network is still stopped by the shield (tested). Training uses TRAINING scenarios only, with
+every assumed realism parameter randomized ×0.5–1.5 per episode, and PPO (Stable-Baselines3) on 8 parallel sims at
+about 11,000 steps/s (220× real time). 5M steps (27.8 h of simulated handovers) take about 7.5 minutes.
+
+| 100 held-out eval scenarios, realistic sim | Reactive (1) | Predictive (2) | Learned residual (3) |
+|---|---|---|---|
+| Error vs the true hand | 4.99 cm | 5.08 cm | **4.92 cm** (first eval: 4.81) |
+| Time within 2 cm | 23% | 31% | **33%** |
+| p95 error | **12.4 cm** | 12.9 cm | 12.8 cm |
+| Shield refusals near the hand (ticks) | 18.0 | 18.4 | **16.6** |
+| Scenarios ending in a fault (safe hold) | 0 | 0 | 1 (elbow tracking, at speed) |
+
+**Honest summary: a small gain, not a breakthrough.** Lunging hands dominate the error, and no controller can follow a
+hand faster than the shield lets the arm move. The first run was *worse than doing nothing* (9.2 cm), for three classic
+reasons, all fixed and tested:
+1. Exploration noise of ±5 cm, larger than the errors being corrected. Fixed with `log_std_init` −2.
+2. Outputs saturated at ±1, a constant 4 cm sideways push. Fixed with a 3 cm cap and an effort penalty.
+3. The network saw slightly different inputs when deployed than in training. Fixed, with a tick-for-tick equality test.
+
+A reward bug (a fault ended the episode early and so *saved* the remaining negative reward) was found while chasing
+the one eval fault. It is fixed and tested, the policy was retrained, and the eval set was used a second time; both
+results are reported above. Next: learning from demonstrations once the real arm runs, and the real arm only after
+hardware validation.
+
+
 
 ## ROS 2: where it would and wouldn't help
 - **Not now.** On macOS, ROS 2 support is Tier 3, which would push daily development into Docker or

@@ -101,3 +101,24 @@ def test_deployment_shows_the_policy_exactly_what_training_did(real_cfg):
         returned.append(obs)
     for k, (deployed, trained) in enumerate(zip(seen, returned)):
         np.testing.assert_allclose(deployed, trained, atol=1e-6, err_msg=f"tick {k}")
+
+
+def test_faulting_never_pays(real_cfg):
+    """Rewards are negative every tick, so ending the episode early with a fault must cost more than
+    finishing it would (the first reward design accidentally made faults attractive)."""
+    from robot_assistant import _core
+
+    env = HandoverResidualEnv(real_cfg, randomize=False)
+    env.reset(seed=1, options={"scenario": 4})
+    for _ in range(10):
+        _, r_ok, *_ = env.step(np.zeros(3))
+    env.arm.measure = (lambda real: (lambda now: _poison(real(now))))(env.arm.measure)  # inject a NaN reading
+    _, r_fault, terminated, _, _ = env.step(np.zeros(3))
+    assert terminated
+    worst_case_rest = -2.0 * (500 - env.ticks)  # if every remaining tick were terrible
+    assert r_fault < worst_case_rest
+
+
+def _poison(meas):
+    meas.position[2] = np.nan
+    return meas

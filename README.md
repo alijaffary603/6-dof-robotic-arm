@@ -33,7 +33,7 @@ cd ~/robot_assistant
 source .venv/bin/activate          # Python 3.11 environment, already set up
 
 pip install -e ".[dev]" --no-build-isolation   # (re)builds the C++ core into robot_assistant._core
-python -m pytest                   # 189 tests (unit, CAD-arm sim, real-hardware path vs a fake board)
+python -m pytest                   # 207 tests (unit, CAD-arm sim, real-hardware path vs a fake board, RL)
 
 cmake --preset debug && cmake --build --preset debug && ctest --preset debug   # 103 C++ tests
 cmake --preset asan  && cmake --build --preset asan  && ctest --preset asan    # same, under ASan + UBSan
@@ -51,7 +51,8 @@ python scripts/run_arm.py                  # control core + sim arm + simulated 
 python scripts/run_arm.py --task handover --auto        # the whole handover: rack -> person -> home (sim)
 python scripts/run_arm.py --task keyboard --hand none   # drive the arm yourself (w/s a/d r/f, m, 1-5, +/-, o/c)
 python scripts/run_arm.py --arm fake       # the real-hardware code path against a simulated board
-python scripts/evaluate.py                 # reactive vs predictive controller on 100 seeded eval scenarios
+python scripts/train_rl.py                 # train the learned controller: PPO on 8 parallel sims (pip install -e ".[rl]")
+python scripts/evaluate.py                 # reactive vs predictive vs learned on 100 held-out eval scenarios
 python scripts/run_arm.py --task handover --voice   # press v and say "hand me the screwdriver" (pip install -e ".[voice]")
 python scripts/run_arm.py --auto --seconds 10 --log data/logs/run.jsonl && python scripts/replay.py data/logs/run.jsonl
 python scripts/plot_log.py data/logs/run.jsonl   # one image of a session: joints, state, distance, shield, gripper
@@ -99,7 +100,8 @@ streaming app and pass its URL: `--camera http://<phone-ip>:<port>/video`.
 | Follow a smoothly moving hand (perfect sim) | 0.5 cm mean error, within 2 cm 100% of the time |
 | 100 seeded eval scenarios, realistic sim (latency, backlash, friction, noise, camera lag and drops) | 4.9 cm mean error, 0 faults |
 | Full handover: rack → person → home | 12.6 s, no faults; lets go only when the person pulls on the handle |
-| Predictive vs reactive controller, 100 eval scenarios | time within 2 cm 31% vs 23%; mean error about equal (lunges hurt prediction) |
+| Three controllers on 100 held-out scenarios (reactive / predictive / learned PPO residual) | mean error 4.99 / 5.08 / **4.92** cm; time within 2 cm 23 / 31 / **33**% |
+| RL training (8 parallel sims, randomized physics) | 5M steps in ~7.5 min (220× real time) |
 | Control tick, all in C++ (`--runtime cpp`, 100 Hz) | compute p50 0.07 ms, p99 0.2 ms; ticks start ~1.8 ms late (macOS) |
 | Voice ("hand me the screwdriver", synthesized speech) | recognized and acted on; anything off-list rejected |
 
