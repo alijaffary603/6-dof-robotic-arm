@@ -33,9 +33,9 @@ cd ~/robot_assistant
 source .venv/bin/activate          # Python 3.11 environment, already set up
 
 pip install -e ".[dev]" --no-build-isolation   # (re)builds the C++ core into robot_assistant._core
-python -m pytest                   # 134 tests (unit, CAD-arm sim, real-hardware path vs a fake board)
+python -m pytest                   # 189 tests (unit, CAD-arm sim, real-hardware path vs a fake board)
 
-cmake --preset debug && cmake --build --preset debug && ctest --preset debug   # 100 C++ tests
+cmake --preset debug && cmake --build --preset debug && ctest --preset debug   # 103 C++ tests
 cmake --preset asan  && cmake --build --preset asan  && ctest --preset asan    # same, under ASan + UBSan
 cmake --preset release && cmake --build --preset release && ./build/release/cpp/rac_bench
 
@@ -51,7 +51,8 @@ python scripts/run_arm.py                  # control core + sim arm + simulated 
 python scripts/run_arm.py --task handover --auto        # the whole handover: rack -> person -> home (sim)
 python scripts/run_arm.py --task keyboard --hand none   # drive the arm yourself (w/s a/d r/f, m, 1-5, +/-, o/c)
 python scripts/run_arm.py --arm fake       # the real-hardware code path against a simulated board
-python scripts/evaluate.py                 # a controller on 100 seeded eval scenarios (realistic sim)
+python scripts/evaluate.py                 # reactive vs predictive controller on 100 seeded eval scenarios
+python scripts/run_arm.py --task handover --voice   # press v and say "hand me the screwdriver" (pip install -e ".[voice]")
 python scripts/run_arm.py --auto --seconds 10 --log data/logs/run.jsonl && python scripts/replay.py data/logs/run.jsonl
 python scripts/plot_log.py data/logs/run.jsonl   # one image of a session: joints, state, distance, shield, gripper
 python scripts/run_arm.py --arm fake --runtime cpp   # the whole 100 Hz loop in a C++ thread
@@ -98,7 +99,9 @@ streaming app and pass its URL: `--camera http://<phone-ip>:<port>/video`.
 | Follow a smoothly moving hand (perfect sim) | 0.5 cm mean error, within 2 cm 100% of the time |
 | 100 seeded eval scenarios, realistic sim (latency, backlash, friction, noise, camera lag and drops) | 4.9 cm mean error, 0 faults |
 | Full handover: rack → person → home | 12.6 s, no faults; lets go only when the person pulls on the handle |
-| Control tick (C++ core + Python task), measured in the runner | mean 0.21 ms, p99 0.34 ms (budget 20 ms) |
+| Predictive vs reactive controller, 100 eval scenarios | time within 2 cm 31% vs 23%; mean error about equal (lunges hurt prediction) |
+| Control tick, all in C++ (`--runtime cpp`, 100 Hz) | compute p50 0.07 ms, p99 0.2 ms; ticks start ~1.8 ms late (macOS) |
+| Voice ("hand me the screwdriver", synthesized speech) | recognized and acted on; anything off-list rejected |
 
 Masses, servo stiffness and every realism parameter are still estimates (labeled in `sim/realism.py`). None of
 this has run on the real arm yet.

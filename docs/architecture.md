@@ -199,9 +199,20 @@ constant-velocity guess overshoots when the hand reverses, so the means come out
 baseline 3. The first defaults (a twitchier filter that aimed further ahead) were worse than reactive.
 
 
-*Done so far:* `scripts/run_arm.py` runs ControlCore at 50 Hz on the sim arm, the fake board or the real arm, with the
-synthetic or the live camera hand. It reports compute p99 and tick lateness on exit (on the fake board: compute mean
-0.95 ms, p99 1.4 ms; tick lateness p99 1.1 ms). The loop is still Python; the C++ runtime thread follows Stage 3.
+**Runtime** (`rac::Runtime`, `run_arm.py --runtime cpp`): the whole 100 Hz loop on a C++ thread (read → ControlCore →
+write, absolute deadlines, no allocation), with `rac::Esp32Hardware` for the board and `rac::OfferTask` (baseline 1 in
+C++), so no Python runs inside it. Python feeds the hand and keys. Measured on the fake board (M4, macOS):
+
+| | p50 | p99 | max |
+|---|---|---|---|
+| Compute per tick (read + control + write) | 0.07 ms | 0.19–0.22 ms | 0.5–2.7 ms |
+| Tick start lateness | 1.7–1.9 ms | 2.5 ms | 7–12 ms |
+
+The lateness is macOS waking the thread late after a sleep. It's constant, so the period itself stays steady, and
+about 1 tick in 1,000 is more than half a period late. A higher macOS QoS class made no measurable difference. If the
+loop stops altogether, the board's watchdog holds the arm within 200 ms (tested). TSan runs on every push.
+
+*Still open:* baseline 3 (learned/residual), which waits for Stage 8.
 
 - Runtime thread at 100 Hz, with deadline/jitter statistics (mean, p95, p99, max) and ThreadSanitizer.
 - Controllers behind one interface: (1) reactive IK tracking, (2) predictive tracking with hand
@@ -214,13 +225,22 @@ synthetic or the live camera hand. It reports compute p99 and tick lateness on e
 **Acceptance:** TSan clean; jitter statistics reported (soft real-time); all baselines evaluated on
 identical seeded evaluation scenarios that are disjoint from training.
 
-### Stage 7: infrastructure (partly done)
-- ✅ Session recording and **bit-exact replay** (`control/log.py`, `run_arm.py --log`, `scripts/replay.py`): a recorded
-  session must reproduce every command, so it doubles as a regression test.
-- ✅ Recorded simulation videos (`scripts/record_sims.py`), including the full handover.
-- ⏳ GitHub Actions (C++ build, tests and sanitizers; Python tests; firmware compile): blocked on the `workflow` token
-  scope.
-- ⏳ Rerun visualization.
+### Stage 7: infrastructure ✅ done (Rerun skipped: matplotlib plots instead)
+- ✅ **GitHub Actions** on every push: C++ Debug, ASan+UBSan and TSan (clang on Linux), Python tests with the exact
+  locked versions (an unpinned MuJoCo 4.1 once flipped a controller comparison), a Windows build plus Python tests, and
+  all firmware sketches compiled with the pinned ESP32 core.
+- ✅ Session recording and bit-exact replay (`control/log.py`, `run_arm.py --log`, `scripts/replay.py`).
+- ✅ `scripts/plot_log.py`: one image per session (joints commanded vs measured, state, distance to the person including
+  a held tool, shield interventions, gripper).
+- ✅ Simulation videos (`scripts/record_sims.py`).
+- ✅ Windows: Win32 serial port so the real-arm tools run on the bench PC. The fake board is POSIX-only.
+
+### Voice (task layer) ✅ done
+`run_arm.py --voice`: push-to-talk, local Whisper (no audio leaves the laptop), and a fixed command list that rejects
+anything else: "hand me the [tool]", stop/hold, resume, cancel. There is no "let go", because a misheard phrase must
+never drop a tool. Voice issues the same commands as the keyboard, so states and the shield still apply. A spoken stop
+is a convenience, not a safety function. On synthesized speech: about 0.27 s to transcribe, acted on about 0.4 s after
+the speaker stops.
 
 ### Stage 8: reinforcement learning, only after Stages 2–6.
 
