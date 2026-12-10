@@ -18,12 +18,13 @@ import numpy as np
 
 from robot_assistant.config import load_config
 from robot_assistant.sim.realism import PERFECT, Realism
-from robot_assistant.sim.scenarios import CONTROLLERS, EVAL_SEEDS, make_scenario, run_scenario
+from robot_assistant.sim.scenarios import EVAL_SEEDS, available_controllers, make_scenario, run_scenario
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--controller", default="all", help="follow, predictive, or all (compare them)")
+    ap.add_argument("--controller", default="all",
+                    help="follow, predictive, residual (learned), or all (compare every available one)")
     ap.add_argument("--n", type=int, default=len(EVAL_SEEDS))
     ap.add_argument("--perfect", action="store_true", help="no latency, noise, backlash or friction")
     ap.add_argument("--json", help="also write per-scenario results here")
@@ -36,7 +37,7 @@ def main() -> None:
         for name, value, source, note in realism.table():
             print(f"  {name:20s} {value:9.4f}  [{source}]  {note}")
     seeds = list(EVAL_SEEDS)[: args.n]
-    controllers = CONTROLLERS if args.controller == "all" else (args.controller,)
+    controllers = available_controllers() if args.controller == "all" else (args.controller,)
     summary, everything = {}, {}
     for name in controllers:
         t0 = time.perf_counter()

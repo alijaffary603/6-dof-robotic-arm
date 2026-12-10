@@ -9,6 +9,8 @@ evaluation set by accident. Every controller is compared on the same eval seeds 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
 
 import numpy as np
 
@@ -51,7 +53,20 @@ def make_scenario(seed: int) -> Scenario:
     return Scenario(seed, split, path)
 
 
-CONTROLLERS = ("follow", "predictive")
+CONTROLLERS = ("follow", "predictive", "residual")
+POLICY_PATH = Path(__file__).resolve().parents[2] / "data" / "models" / "residual_ppo.zip"
+
+
+@lru_cache(maxsize=4)
+def _policy(path: str):
+    from ..learning.residual import load_policy
+
+    return load_policy(path)
+
+
+def available_controllers() -> tuple[str, ...]:
+    """The learned one only once it has been trained (scripts/train_rl.py)."""
+    return CONTROLLERS if POLICY_PATH.exists() else CONTROLLERS[:2]
 
 
 def make_controller(name: str, cfg: RobotConfig, chain):
@@ -59,6 +74,13 @@ def make_controller(name: str, cfg: RobotConfig, chain):
         return ScriptedHandover(chain, perception_timeout=cfg.safety.perception_timeout)
     if name == "predictive":
         return PredictiveHandover(chain, perception_timeout=cfg.safety.perception_timeout)
+    if name == "residual":
+        from ..learning.residual import ResidualHandover
+
+        if not POLICY_PATH.exists():
+            raise FileNotFoundError(f"{POLICY_PATH} not found: run scripts/train_rl.py first")
+        return ResidualHandover(chain, perception_timeout=cfg.safety.perception_timeout,
+                                policy=_policy(str(POLICY_PATH)))
     raise ValueError(f"unknown controller {name!r}; choose from {CONTROLLERS}")
 
 

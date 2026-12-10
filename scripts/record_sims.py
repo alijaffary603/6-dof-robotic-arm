@@ -27,7 +27,9 @@ from robot_assistant.hardware import SimArm
 from robot_assistant.safety import HumanObservation, SafetyShield
 from robot_assistant.sim.cad_model import PAD_MESHES
 from robot_assistant.sim.hand_paths import SyntheticHandPath
+from robot_assistant.sim.realism import Realism
 from robot_assistant.sim.recorder import Camera, Recorder
+from robot_assistant.skills.handover import offer_pose
 from robot_assistant.skills import RecklessController, ScriptedHandover
 
 DT = 0.02  # 50 Hz control loop, same as the demo and the tests
@@ -319,6 +321,98 @@ def full_handover(cfg, out, sc):
     return [f"handed over in {done_at:.1f} s" if done_at else "did NOT finish", *phases]
 
 
+def three_controllers(cfg, out, sc):
+    """The same eval scenario (the FIRST eval seed with lunges, not a hand-picked one) run by each controller
+    side by side, in the realistic sim, with each one's running error against the hand's true position."""
+    import cv2
+    import mujoco
+
+    from robot_assistant.sim.realism import CameraModel, RealisticSimArm
+    from robot_assistant.sim.scenarios import EVAL_SEEDS, available_controllers, make_controller, make_scenario
+
+    seed = next(s for s in EVAL_SEEDS if make_scenario(s).path.lunge_every > 0)
+    scenario = make_scenario(seed)
+    labels = {"follow": "1. reactive", "predictive": "2. predictive (Kalman)", "residual": "3. learned (PPO residual)"}
+    names = available_controllers()
+    panel_w, panel_h = (out.width // len(names) * 3 // 2, out.height) if not out.path.suffix == ".gif" else (320, 260)
+    runs = []
+    for name in names:
+        arm = RealisticSimArm(cfg, Realism(), seed=seed)
+        task = make_controller(name, cfg, arm.chain)
+        core = ControlCore(cfg, arm.chain, task, DT)
+        core.request(RobotEvent.ENABLE)
+        core.request(RobotEvent.START)
+        renderer = mujoco.Renderer(arm.model, panel_h, panel_w)
+        cam = mujoco.MjvCamera()
+        cam.lookat[:], cam.distance, cam.azimuth, cam.elevation = [0.25, 0.0, 0.2], 1.0, 135, -18
+        opt = mujoco.MjvOption()
+        opt.sitegroup[2] = 1
+        runs.append({"name": name, "arm": arm, "core": core, "task": task, "camera": CameraModel(Realism(), seed=seed),
+                     "renderer": renderer, "cam": cam, "opt": opt, "errors": [], "status": ""})
+    frames, next_t = [], 0.0
+    writer = None
+    while runs[0]["arm"].time < scenario.seconds - 1e-9:
+        for r in runs:
+            arm, core = r["arm"], r["core"]
+            now = arm.time
+            o = core.update(now, arm.measure(now), r["camera"].observe(now, scenario.path.position))
+            arm.set_torque(o.torque)
+            arm.command(o.q_command)
+            palm = scenario.path.position(now)
+            arm.set_marker("human_hand", palm)
+            if o.proposal is not None:
+                arm.set_marker("target", o.proposal.target_position)
+            arm.advance(DT)
+            if now > 3.0:
+                ideal, _ = offer_pose(scenario.path.position(arm.time), r["task"].standoff)
+                r["errors"].append(float(np.linalg.norm(arm.chain.fk(arm.joint_positions())[:3, 3] - ideal)))
+            r["status"] = shield_status(o.shield.reasons) if o.shield is not None else ""
+        t = runs[0]["arm"].time
+        if t + 1e-9 >= next_t:
+            next_t += 1.0 / out.fps
+            panels = []
+            for r in runs:
+                mujoco.mj_forward(r["arm"].model, r["arm"].data)
+                r["renderer"].update_scene(r["arm"].data, r["cam"], r["opt"])
+                scene = r["renderer"].scene
+                palm = scenario.path.position(r["arm"].time)
+                if scene.ngeom < scene.maxgeom:
+                    mujoco.mjv_initGeom(scene.geoms[scene.ngeom], mujoco.mjtGeom.mjGEOM_SPHERE,
+                                        np.array([cfg.safety.stop_distance, 0, 0]), palm, np.eye(3).flatten(),
+                                        np.asarray(STOP_ZONE_RGBA, dtype=np.float32))
+                    scene.ngeom += 1
+                img = r["renderer"].render().copy()
+                err = np.mean(r["errors"]) * 100 if r["errors"] else float("nan")
+                k = panel_w / 480
+                for i, text in enumerate((labels[r["name"]], f"mean error so far: {err:4.1f} cm", r["status"])):
+                    org = (int(8 * k), int(22 * k * (i + 1)))
+                    cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, 0.55 * k, (0, 0, 0), 4, cv2.LINE_AA)
+                    cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, 0.55 * k, (255, 255, 255), 1, cv2.LINE_AA)
+                panels.append(img)
+            frame = np.hstack(panels)
+            cv2.putText(frame, f"{sc.title}   t = {t:4.1f} s   (eval scenario {seed}, realistic sim)",
+                        (8, frame.shape[0] - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
+            if out.path.suffix == ".gif":
+                frames.append(frame)
+            else:
+                if writer is None:
+                    out.path.parent.mkdir(parents=True, exist_ok=True)
+                    writer = cv2.VideoWriter(str(out.path), cv2.VideoWriter_fourcc(*"avc1"), out.fps,
+                                             (frame.shape[1], frame.shape[0]))
+                writer.write(frame[:, :, ::-1])
+    if writer is not None:
+        writer.release()
+    else:
+        from PIL import Image
+
+        imgs = [Image.fromarray(f) for f in frames]
+        imgs[0].save(out.path, save_all=True, append_images=imgs[1:], duration=round(1000 / out.fps), loop=0)
+    for r in runs:
+        r["renderer"].close()
+    return [f"eval scenario {seed} (first eval seed with lunges)"] + \
+        [f"{labels[r['name']]}: mean error {np.mean(r['errors']) * 100:.2f} cm vs the true hand" for r in runs]
+
+
 SCENARIOS = [
     Scenario("follows", "01_follows_hand.mp4", "1. Arm follows a moving hand",
              "The baseline handover controller holds the gripper 12 cm in front of a slowly moving palm, "
@@ -341,6 +435,11 @@ SCENARIOS = [
              "The whole task: pick the screwdriver from the rack, offer it handle-first, hold still while the "
              "person reaches in, let go only once they pull on it (joint loads change while their hand is at the "
              "handle), back away, go home. The person is scripted; the tool is visual-only.", full_handover),
+    Scenario("controllers", "08_three_controllers.mp4", "8. Same scenario, three controllers",
+             "One held-out eval scenario with a lunging hand (the first such eval seed, not hand-picked), run by "
+             "the reactive controller, the predictive one (Kalman filter) and the learned residual policy (PPO), "
+             "side by side in the realistic sim, each with its running error against the hand's true position. "
+             "Full comparison over all 100 eval scenarios: scripts/evaluate.py.", three_controllers),
     Scenario("tour", "06_joint_tour.mp4", "6. Joint tour: every servo through its full range",
              "Each joint moves through its full range one at a time, at half the speed cap. Compare this against the "
              "built arm to catch differences from the CAD (ranges, directions, cable limits).", joint_tour),

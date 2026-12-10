@@ -20,3 +20,4 @@ build/
 .DS_Store
 data/print/
 data/logs/
+data/models/
