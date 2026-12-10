@@ -81,7 +81,11 @@ def main() -> None:
 
     env = VecMonitor(SubprocVecEnv([make_env(i, args.seed * 1000) for i in range(args.envs)]))
     model = PPO("MlpPolicy", env, n_steps=1024, batch_size=4096, n_epochs=5, learning_rate=3e-4, gamma=0.98,
-                gae_lambda=0.95, clip_range=0.2, ent_coef=0.0, policy_kwargs={"net_arch": [64, 64]},
+                gae_lambda=0.95, clip_range=0.2, ent_coef=0.0,
+                # Start nearly silent (exploration std ~0.14, i.e. +-4 mm): the policy begins as the predictive
+                # controller and learns small corrections. The default std of 1 (+-3 cm of random offset) cost
+                # more than it could ever win back, and the first run ended worse than doing nothing.
+                policy_kwargs={"net_arch": [64, 64], "log_std_init": -2.0},
                 seed=args.seed, device="cpu", verbose=0)
     curve = Curve()
     t0 = time.perf_counter()

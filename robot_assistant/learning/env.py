@@ -7,7 +7,7 @@ Each episode:
     still assumed. The policy has to cope with the whole range instead of one guess.
   - the full stack: ControlCore (limiter, states, faults, safety shield) around ResidualHandover.
 
-Action: a correction to the predictive controller's offer point, in [-1, 1]^3 (x max_offset = 5 cm).
+Action: a correction to the predictive controller's offer point, in [-1, 1]^3 (x max_offset = 3 cm).
 Reward (per tick): minus the distance between the gripper and where it SHOULD be for the hand's true
 position (the same ground truth scripts/evaluate.py scores), normalized by 5 cm; minus a small cost on
 large or jerky corrections; minus a penalty whenever the shield had to refuse a move toward the person.
@@ -97,7 +97,7 @@ class HandoverResidualEnv(gym.Env):
         ideal, _ = offer_pose(true_palm, self.task.standoff)
         error = float(np.linalg.norm(self.arm.chain.fk(self.arm.joint_positions())[:3, 3] - ideal))
         refused = out.shield is not None and "too_close" in out.shield.reasons
-        reward = -error / 0.05 - 0.05 * float(action @ action) - 0.2 * float(np.sum((action - previous) ** 2)) \
+        reward = -error / 0.05 - 0.2 * float(action @ action) - 0.2 * float(np.sum((action - previous) ** 2)) \
             - 1.0 * refused
         obs = self.task.observation(self.core.q_ref, self.hand, self.arm.time)
         faulted = self.core.state == RobotState.FAULT

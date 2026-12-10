@@ -1,7 +1,7 @@
 """Baseline 3: a learned RESIDUAL on top of the predictive controller.
 
 The predictive controller (baseline 2) picks an offer point from its Kalman-filter prediction of the
-palm. A small policy network adds a correction of at most `max_offset` (5 cm) to that point; IK turns
+palm. A small policy network adds a correction of at most `max_offset` (3 cm) to that point; IK turns
 it into joint targets; then, like every task, it goes through ControlCore: motion limiter, robot states,
 fault monitor, and the safety shield, which the policy can never bypass. Starting from a working
 controller and learning only corrections is far more sample-efficient, and far safer, than learning the
@@ -26,7 +26,7 @@ OBS_SIZE = 25
 
 
 class ResidualHandover(PredictiveHandover):
-    def __init__(self, chain: ArmChain, perception_timeout: float, max_offset: float = 0.05,
+    def __init__(self, chain: ArmChain, perception_timeout: float, max_offset: float = 0.03,
                  policy: Callable[[np.ndarray], np.ndarray] | None = None, **kwargs):
         super().__init__(chain, perception_timeout, **kwargs)
         self.max_offset = max_offset
@@ -63,6 +63,9 @@ class ResidualHandover(PredictiveHandover):
         if hand is None or now - hand.timestamp > self.perception_timeout:
             self.kf.reset()
             return None
+        # The policy's inputs are built BEFORE the filter takes in this observation: that is exactly what
+        # the training environment shows it (it builds them between ticks), so training and deployment match.
+        obs = self.observation(q_ref, hand, now) if self.policy is not None else None
         observed = np.asarray(hand.points[0], dtype=float)
         self.kf.update(hand.timestamp, observed)
         predicted = self.kf.position_at(now + self.arm_delay, self.max_ahead)
@@ -71,7 +74,7 @@ class ResidualHandover(PredictiveHandover):
             predicted = observed + shift * (self.max_shift / np.linalg.norm(shift))
         base_target, axis = offer_pose(predicted, self.standoff)
         if self.policy is not None:
-            action = np.asarray(self.policy(self.observation(q_ref, hand, now)), dtype=float)
+            action = np.asarray(self.policy(obs), dtype=float)
         else:
             action = self.pending_action
         action = np.clip(action, -1.0, 1.0)

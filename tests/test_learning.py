@@ -85,3 +85,19 @@ def _lunges(seed):
     from robot_assistant.sim.scenarios import make_scenario
 
     return make_scenario(seed).path.lunge_every > 0
+
+
+def test_deployment_shows_the_policy_exactly_what_training_did(real_cfg):
+    """The first trained policy was evaluated on slightly different inputs than it was trained on (the
+    Kalman filter had already taken in the newest frame). Now the observation a deployed policy gets at
+    tick t+1 must equal the one the training env returned after tick t."""
+    env = HandoverResidualEnv(real_cfg, randomize=False)
+    obs, _ = env.reset(seed=5, options={"scenario": 7})
+    seen = []
+    env.task.policy = lambda o: (seen.append(o.copy()), np.zeros(3))[1]  # deployment path, silent
+    returned = [obs]
+    for _ in range(40):
+        obs, *_ = env.step(np.zeros(3))
+        returned.append(obs)
+    for k, (deployed, trained) in enumerate(zip(seen, returned)):
+        np.testing.assert_allclose(deployed, trained, atol=1e-6, err_msg=f"tick {k}")
