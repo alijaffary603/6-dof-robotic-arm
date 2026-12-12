@@ -71,12 +71,7 @@ class HandoverWorld:
             if opening < 0.5 and np.linalg.norm(tip - np.asarray(self.tool.grasp)) < GRASP_TOLERANCE:
                 self.holder = "gripper"
         elif self.holder == "gripper":
-            # The jaws stop on the shaft. (Compare openings, not angles: on the CAD gripper a larger angle
-            # is MORE closed.)
-            closed, fully_open = arm._grip_value(0.0), arm._grip_value(1.0)
-            commanded = (arm.data.ctrl[arm._grip_act] - closed) / (fully_open - closed)
-            if np.min(commanded) < TOOL_WIDTH:
-                arm.data.ctrl[arm._grip_act] = arm._grip_value(TOOL_WIDTH)
+            arm.stop_jaws_at(TOOL_WIDTH)  # the jaws stop on the shaft
             if opening > 0.5:
                 self.holder = "hand" if person_holding and palm is not None else "dropped"
                 if self.holder == "hand":

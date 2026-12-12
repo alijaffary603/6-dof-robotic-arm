@@ -15,6 +15,9 @@ from ..sim.mjcf import build_mjcf
 from .base import ArmInterface
 
 FINGERS = ("finger_left", "finger_right")
+# A CAD claw without a joint (`gripper.joint: null`) can't move in the model, so its opening is tracked
+# as a number that moves at this pace, like a servo would. ASSUMED: replace with the new gripper's measured speed.
+FIXED_CLAW_STROKE_S = 0.5  # s from fully open to closed
 
 
 class SimArm(ArmInterface):
@@ -33,7 +36,13 @@ class SimArm(ArmInterface):
         self._dof = np.array([m.joint(n).dofadr[0] for n in cfg.joint_names])
         self._act = np.array([m.actuator(n).id for n in cfg.joint_names])
         g = cfg.gripper
-        if g.joint is not None:
+        # CAD model whose claw has no joint (e.g. exported while the gripper's mates were fixed): the claw's
+        # parts are there (mass, shape, the pads that define the tool point) but nothing in it moves.
+        self.fixed_claw = xml is None and cfg.cad is not None and g.joint is None
+        if self.fixed_claw:
+            self._grip_qpos = self._grip_act = np.array([], dtype=int)
+            self._grip_value = lambda frac: frac
+        elif g.joint is not None:
             # One servo drives both fingers through gears (CAD model): opening -> joint angle.
             self._grip_qpos = np.array([m.joint(g.joint).qposadr[0]])
             self._grip_act = np.array([m.actuator(g.joint).id])
@@ -57,6 +66,10 @@ class SimArm(ArmInterface):
         g = self._grip_value(float(np.clip(gripper, 0.0, 1.0)))
         self.data.qpos[self._grip_qpos] = g
         self.data.ctrl[self._grip_act] = g
+        # Fixed claw only: opening (0 closed .. 1 fully open), where it's heading, and how far a held
+        # object keeps the jaws apart.
+        self._claw = self._claw_target = float(np.clip(gripper, 0.0, 1.0))
+        self._jaw_stop = 0.0
         sync_coupled_joints(self.model, self.data)
         mujoco.mj_forward(self.model, self.data)
 
@@ -69,12 +82,36 @@ class SimArm(ArmInterface):
     def command(self, q: np.ndarray, gripper: float | None = None) -> None:
         self.data.ctrl[self._act] = self.chain.clamp(np.asarray(q, dtype=float))
         if gripper is not None:
-            self.data.ctrl[self._grip_act] = self._grip_value(float(np.clip(gripper, 0.0, 1.0)))
+            self._claw_target = float(np.clip(gripper, 0.0, 1.0))
+            if self._claw_target > self._jaw_stop:
+                self._jaw_stop = 0.0  # opening past the held object lets go of it
+            self.data.ctrl[self._grip_act] = self._grip_value(self._claw_target)
+
+    def stop_jaws_at(self, opening: float) -> None:
+        """Something is between the jaws: they can't close past `opening` (0 closed .. 1 fully open).
+        Compares openings, not angles: on the CAD gripper a larger angle is MORE closed. On the fixed
+        claw the stop holds until the claw is commanded open past it (even a command still in flight)."""
+        if self.fixed_claw:
+            self._jaw_stop = opening
+            self._claw = max(self._claw, opening)
+            return
+        closed, fully_open = self._grip_value(0.0), self._grip_value(1.0)
+        commanded = (self.data.ctrl[self._grip_act] - closed) / (fully_open - closed)
+        if np.min(commanded) < opening:
+            self.data.ctrl[self._grip_act] = self._grip_value(opening)
 
     def advance(self, dt: float) -> None:
         steps = max(1, int(round(dt / self.model.opt.timestep)))
         for _ in range(steps):
             mujoco.mj_step(self.model, self.data)
+        self._move_claw(steps * self.model.opt.timestep)
+
+    def _move_claw(self, seconds: float) -> None:
+        """Fixed claw only: move its tracked opening toward the command at the servo-like pace."""
+        if self.fixed_claw:
+            step = seconds / FIXED_CLAW_STROKE_S
+            target = max(self._claw_target, self._jaw_stop)
+            self._claw += float(np.clip(target - self._claw, -step, step))
 
     @property
     def time(self) -> float:
@@ -95,6 +132,8 @@ class SimArm(ArmInterface):
     def gripper_opening(self) -> float:
         """0 closed .. 1 fully open, measured."""
         g = self.cfg.gripper
+        if self.fixed_claw:
+            return self._claw
         if g.joint is None:
             return float(np.mean(self.data.qpos[self._grip_qpos]) / (g.max_opening / 2.0))
         closed, opened = np.radians([g.closed_deg, g.open_deg])

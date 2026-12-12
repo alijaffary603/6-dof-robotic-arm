@@ -80,7 +80,9 @@ class GripperConfig:
     open_deg: float
     closed_deg: float
     max_opening: float  # m between fingertips when fully open
-    joint: str | None = None  # CAD model joint the gripper servo drives (open/closed are its angles)
+    # CAD model joint the gripper servo drives (open/closed are its angles). None with a CAD model: the
+    # claw has no joint in the CAD (it can't move there) and the sim tracks its opening as a number.
+    joint: str | None = None
 
 
 @dataclass(frozen=True)
@@ -385,8 +387,6 @@ def _validate(cfg: RobotConfig, path: Path) -> None:
         problems.append("arm.max_joint_speed must be positive")
     if cfg.cad is not None and not (PROJECT_ROOT / cfg.cad.file).is_file():
         problems.append(f"cad.file not found: {cfg.cad.file}")
-    if cfg.cad is not None and cfg.gripper.joint is None:
-        problems.append("gripper.joint is required with a CAD model")
     if cfg.handover.gap <= cfg.safety.stop_distance:
         problems.append("handover.gap must be larger than safety.stop_distance (the shield stops the handle there)")
     m = cfg.motion

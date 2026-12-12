@@ -100,6 +100,7 @@ class RealisticSimArm(SimArm):
                 _, q, g = self._pending.popleft()
                 self._apply(q, g)
             mujoco.mj_step(self.model, self.data)
+            self._move_claw(self.model.opt.timestep)
             self._record()
 
     def measure(self, now: float):

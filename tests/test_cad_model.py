@@ -30,8 +30,9 @@ def test_robot_yaml_matches_the_cad_model(real_cfg):
         np.testing.assert_allclose(yaml_joint.axis, cad_joint.axis, atol=1e-5, err_msg=yaml_joint.name)
         np.testing.assert_allclose(yaml_joint.limits_deg, cad_joint.limits_deg, atol=0.01, err_msg=yaml_joint.name)
     np.testing.assert_allclose(real_cfg.tool_offset, derived.tool_offset, atol=1e-5)
-    np.testing.assert_allclose([real_cfg.gripper.open_deg, real_cfg.gripper.closed_deg], derived.gripper_limits_deg,
-                               atol=0.01)
+    if real_cfg.gripper.joint is not None:  # a claw with no joint in the CAD has no angle limits to compare
+        np.testing.assert_allclose([real_cfg.gripper.open_deg, real_cfg.gripper.closed_deg],
+                                   derived.gripper_limits_deg, atol=0.01)
 
 
 def test_our_kinematics_match_mujoco_on_the_cad_model(arm):
