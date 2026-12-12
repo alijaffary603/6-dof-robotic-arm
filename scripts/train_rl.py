@@ -28,11 +28,15 @@ TASKS = {
                  # Start nearly silent (exploration std ~0.14, i.e. +-4 mm): the policy begins as the predictive
                  # controller and learns small corrections. The default std of 1 (+-3 cm of random offset) cost
                  # more than it could ever win back, and the first run ended worse than doing nothing.
-                 {"gamma": 0.98, "policy_kwargs": {"net_arch": [64, 64], "log_std_init": -2.0}}),
+                 {"learning_rate": 3e-4, "gamma": 0.98, "policy_kwargs": {"net_arch": [64, 64], "log_std_init": -2.0}}),
     "reach": (PROJECT_ROOT / "data" / "models" / "reach_ppo.zip", PROJECT_ROOT / "data" / "videos" / "reach_learning_curve.png",
               "Goal-conditioned reach PPO on the realistic sim (training cases, randomized physics)",
-              # Learned from scratch (no controller underneath), so it explores more: std ~0.37 of a 0.2 rad step.
-              {"gamma": 0.99, "policy_kwargs": {"net_arch": [128, 128], "log_std_init": -1.0}}),
+              # Learned from scratch (no controller underneath). Exploration std ~0.2 of a 2 cm tool step (+-4 mm):
+              # at ~0.37 (+-7 mm) the noise drowned the small corrections that matter within 1-2 cm of the goal.
+              # A constant 3e-4 learned to ~4 cm by 1.3M steps, then collapsed to ~10 cm and never recovered: the
+              # learning rate now decays to zero and each update stops early once the policy moved too far (KL).
+              {"learning_rate": lambda remaining: 3e-4 * remaining, "target_kl": 0.03, "gamma": 0.99,
+               "policy_kwargs": {"net_arch": [128, 128], "log_std_init": -1.6}}),
 }
 
 
@@ -100,15 +104,51 @@ def main() -> None:
             return True
 
     env = VecMonitor(SubprocVecEnv([make_env(i, args.seed * 1000, args.task) for i in range(args.envs)]))
-    model = PPO("MlpPolicy", env, n_steps=1024, batch_size=4096, n_epochs=5, learning_rate=3e-4,
-                gae_lambda=0.95, clip_range=0.2, ent_coef=0.0, seed=args.seed, device="cpu", verbose=0, **settings)
+    class Validate(BaseCallback):
+        """reach: every 1M steps, score the deterministic policy on validation cases and keep the best checkpoint
+        (most successes, then the smaller median error). Never looks at the held-out cases."""
+
+        def __init__(self, every: int = 1_000_000):
+            super().__init__()
+            self.every, self.next, self.best, self.history = every, every, None, []
+
+        def _on_step(self) -> bool:
+            return True
+
+        def _on_rollout_end(self) -> None:
+            if self.num_timesteps < self.next:
+                return
+            self.next += self.every
+            from robot_assistant.learning.reach_env import validate
+
+            v = validate(lambda obs: self.model.predict(obs, deterministic=True)[0])
+            self.history.append((self.num_timesteps, v))
+            key = (v["success_pct"], -v["final_error_median_cm"])
+            mark = ""
+            if self.best is None or key > self.best[0]:
+                self.best = (key, self.num_timesteps)
+                MODEL.parent.mkdir(parents=True, exist_ok=True)
+                self.model.save(MODEL)
+                mark = "  <- best so far, saved"
+            print(f"  validation at {self.num_timesteps / 1e6:4.1f}M steps: success {v['success_pct']:5.1f}%, "
+                  f"median final error {v['final_error_median_cm']:5.2f} cm{mark}", flush=True)
+
+    model = PPO("MlpPolicy", env, n_steps=1024, batch_size=4096, n_epochs=5, gae_lambda=0.95, clip_range=0.2,
+                ent_coef=0.0, seed=args.seed, device="cpu", verbose=0, **settings)
     curve = Curve()
+    callbacks = [curve]
+    validator = Validate() if args.task == "reach" else None
+    if validator is not None:
+        callbacks.append(validator)
     t0 = time.perf_counter()
-    model.learn(total_timesteps=args.steps, callback=curve, progress_bar=False)
+    model.learn(total_timesteps=args.steps, callback=callbacks, progress_bar=False)
     took = time.perf_counter() - t0
     env.close()
     MODEL.parent.mkdir(parents=True, exist_ok=True)
-    model.save(MODEL)
+    if validator is None or validator.best is None:
+        model.save(MODEL)
+    else:
+        print(f"kept the checkpoint from {validator.best[1] / 1e6:.1f}M steps (best on the validation cases)")
     plot_curve(curve.rows, CURVE, title)
     first, last = curve.rows[: max(1, len(curve.rows) // 20)], curve.rows[-max(1, len(curve.rows) // 20):]
     print(f"{args.steps:,} steps on {args.envs} parallel sims in {took / 60:.1f} min "

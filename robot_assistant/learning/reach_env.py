@@ -1,13 +1,14 @@
 """Gymnasium environment for the goal-conditioned reach policy (learning/reach.py), in the realistic sim.
 
 Each episode:
-  - a TRAINING case: start pose + goal from a seed in REACH_TRAIN_SEEDS (held-out seeds are refused),
+  - a TRAINING case: start pose + goal from a seed in REACH_TRAIN_SEEDS (validation cases only when asked for by
+    seed; held-out seeds are refused),
   - domain randomization: every assumed realism parameter scaled by a random factor in [0.5, 1.5],
   - who the shield sees: nobody (it caps the arm at the blind crawl, 5 cm/s, as on the real arm's first
     moves) or a person far away (full speed). The policy is told which (it is known on the real arm too),
   - the full stack: ControlCore (limiter, states, faults, shield) around LearnedReach.
 
-Action: joint steps in [-1, 1]^5 (x MAX_LEAD rad ahead of the reference).
+Action: a tool step in [-1, 1]^3 (x MAX_STEP m ahead of the tool), turned into joint targets by a small IK step.
 Reward (per tick): minus the TRUE tool's distance to the goal (normalized by 10 cm), +1 while within 1 cm,
 minus a small cost on jerky actions, minus 2 for every tick the robot spends in Fault. Episodes never end
 early, so a fault can't save the policy the rest of the episode's costs (the residual policy's reward bug).
@@ -23,7 +24,7 @@ from ..control import ControlCore, RobotEvent, RobotState
 from ..safety import HumanObservation
 from ..sim.realism import RealisticSimArm, Realism
 from .env import randomized_realism
-from .reach import OBS_SIZE, REACH_TRAIN_SEEDS, LearnedReach, ReachCases
+from .reach import ACTION_SIZE, OBS_SIZE, REACH_TRAIN_SEEDS, REACH_VAL_SEEDS, LearnedReach, ReachCases
 
 DT = 0.02
 EPISODE_TICKS = 600  # 12 s: long enough for the longest goal at the blind crawl
@@ -41,7 +42,7 @@ class ReachEnv(gym.Env):
         self.seeds = seeds
         self.cases = ReachCases(self.cfg)
         self.observation_space = gym.spaces.Box(-10.0, 10.0, (OBS_SIZE,), np.float32)
-        self.action_space = gym.spaces.Box(-1.0, 1.0, (5,), np.float32)
+        self.action_space = gym.spaces.Box(-1.0, 1.0, (ACTION_SIZE,), np.float32)
         self._rng = np.random.default_rng()
 
     def reset(self, *, seed=None, options=None):
@@ -50,7 +51,7 @@ class ReachEnv(gym.Env):
             self._rng = np.random.default_rng(seed)
         options = options or {}
         case = int(options["case"]) if "case" in options else int(self._rng.integers(self.seeds.start, self.seeds.stop))
-        if case not in REACH_TRAIN_SEEDS:
+        if case not in REACH_TRAIN_SEEDS and case not in REACH_VAL_SEEDS:
             raise ValueError(f"case {case} is not a training case: held-out cases stay unseen")
         self.person = options.get("person") or str(self._rng.choice(PERSON_MODES))
         q_start, self.goal = self.cases.case(case)
@@ -100,3 +101,18 @@ class ReachEnv(gym.Env):
         info = {"error": error, "success": error < SUCCESS, "faulted": faulted,
                 "shield": bool(out.shield is not None and out.shield.intervened)}
         return self._obs(), float(reward), False, self.ticks >= EPISODE_TICKS, info
+
+
+def validate(policy, cfg: RobotConfig | None = None, n: int = 25) -> dict:
+    """The deterministic policy on the first n VALIDATION cases, nominal physics, both person modes: for picking a
+    checkpoint during training. (The held-out cases are only for scripts/evaluate_reach.py, once.)"""
+    env = ReachEnv(cfg, randomize=False)
+    finals = []
+    for case in REACH_VAL_SEEDS[:n]:
+        for person in PERSON_MODES:
+            obs, _ = env.reset(seed=case, options={"case": case, "person": person})
+            for _ in range(EPISODE_TICKS):
+                obs, *_ = env.step(policy(obs))
+            finals.append(env.tool_error())
+    f = np.array(finals)
+    return {"success_pct": float(100 * np.mean(f < SUCCESS)), "final_error_median_cm": float(100 * np.median(f))}

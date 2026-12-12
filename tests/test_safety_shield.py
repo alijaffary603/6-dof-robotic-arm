@@ -97,6 +97,28 @@ def test_refuses_to_go_below_table(cfg, chain, shield):
     assert "workspace" in reasons
 
 
+def test_refuses_to_reach_beyond_max_radius(real_cfg):
+    """The team's arm can stretch to ~47.6 cm inside its joint limits; the shield keeps the tool within max_radius
+    (45 cm). (Nothing else tested this rule directly: the reach policy's tool steps never get past ~44 cm.)"""
+    chain = real_cfg.chain()
+    shield = SafetyShield(chain, real_cfg.safety, real_cfg.max_joint_speed)
+    lo, hi = np.radians(np.array([j.limits_deg for j in real_cfg.joints]).T)
+    margin = np.radians(real_cfg.safety.joint_limit_margin_deg + 1)
+    Q = np.random.default_rng(0).uniform(lo + margin, hi - margin, (20000, len(lo)))
+    radius = lambda q: float(np.hypot(*chain.fk(q)[:2, 3]))  # noqa: E731
+    q_far = Q[int(np.argmax([radius(q) if np.min(shield.arm_points(q)[:, 2]) > real_cfg.safety.min_z else 0 for q in Q]))]
+    assert radius(q_far) > real_cfg.safety.max_radius + 0.01
+    q, reasons, farthest = real_cfg.home.copy(), set(), 0.0
+    for k in range(400):  # keep asking for 8 s
+        d = shield.filter(q, q_far, DT, _far_human(k * DT), now=k * DT)
+        reasons.update(d.reasons)
+        q = d.q
+        farthest = max(farthest, radius(q))
+        assert radius(q) <= real_cfg.safety.max_radius + 1e-9
+    assert "workspace" in reasons
+    assert farthest > real_cfg.safety.max_radius - 0.01  # it really was pushed to the limit
+
+
 def test_clamps_to_joint_limits_with_margin(cfg, chain, shield):
     q_crazy = cfg.home.copy()
     q_crazy[0] = chain.upper[0] + 1.0  # base yaw far past its limit

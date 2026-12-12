@@ -1,5 +1,6 @@
 """scripts/run_arm.py starts, enables, starts the task and exits cleanly (sim and fake board)."""
 
+import re
 import subprocess
 import sys
 
@@ -20,6 +21,27 @@ def test_run_arm_reaches_active_and_reports_timing(arm):
     assert "-> active" in out
     assert "final state: active" in out
     assert "Control compute" in out
+
+
+@pytest.mark.parametrize("arm", ["sim", pytest.param("fake", marks=needs_fake_board)])
+def test_reach_task_gets_the_tool_to_the_goal(arm):
+    """--task reach through the runner (fake: the real-hardware driver against a simulated board), IK baseline,
+    nobody in view (the default), so the shield's 5 cm/s blind crawl: home -> a goal ~9 cm away within 6 s."""
+    result = subprocess.run([sys.executable, str(PROJECT_ROOT / "scripts" / "run_arm.py"), "--arm", arm, "--task",
+                             "reach", "--reach-controller", "ik", "--goal", "0.25,0.05,0.20", "--seconds", "6",
+                             "--auto"], capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    out = result.stdout.replace("\r", "\n")
+    m = re.search(r"reach \(ik\): goal .* the tool ended ([\d.]+) cm away", out)
+    assert m, out[-600:]
+    assert float(m.group(1)) < 1.0
+
+
+def test_reach_refuses_a_goal_outside_the_trained_work_box():
+    result = subprocess.run([sys.executable, str(PROJECT_ROOT / "scripts" / "run_arm.py"), "--task", "reach",
+                             "--goal", "0.0,0.0,0.05", "--seconds", "1", "--auto"], capture_output=True, text=True,
+                            timeout=60)
+    assert result.returncode != 0 and "work box" in result.stderr
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="uses a POSIX pseudo-terminal")

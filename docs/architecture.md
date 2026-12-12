@@ -295,19 +295,21 @@ The team's RL plan, in order: (1) goal-conditioned reaching, (2) grasping, the f
 (3) pushing, (4) camera image to action. Step 1 is boring on purpose: it proves the pipeline end to end before
 anything harder. IK already solves reaching, so the learned policy only has to come close to the IK baseline.
 
-- **Task** (`learning/reach.py`): a policy steps the joints, `q_target = q_ref + 0.2 rad x action`. It sees the goal
-  minus the tool, the tool, the joint reference, its last action, and whether a person is in view (that sets the
-  shield's speed cap). Like every task it only proposes, and ControlCore (limiter, states, faults, shield) runs around it.
-  The same class trains and deploys, with a tick-for-tick equality test.
+- **Task** (`learning/reach.py`): a policy moves the tool, `target = tool + 2 cm x action` (x, y, z), and one small IK
+  step turns that into joint targets. It sees the goal error in the arm's own plane (coarse, and fine up to 2 cm),
+  the tool, the joint reference and velocities, its last action, and whether a person is in view (that sets the
+  shield's speed cap). Like every task it only proposes, and ControlCore (limiter, states, faults, shield) runs around
+  it. The same class trains and deploys, with a tick-for-tick equality test.
 - **Cases**: a start pose (home or random) and a goal in the work box (x 10-40 cm, |y| <= 30 cm, z 8-40 cm, radius
-  <= 40 cm, every moving arm point >= 5 cm up). Training seeds 0-999,999; the 200 held-out seeds start at 2,000,000 and
-  are refused by the training env.
+  <= 40 cm, every moving arm point >= 5 cm up). Training seeds 0-899,999; validation (picking a checkpoint while
+  training) 900,000-900,199; the held-out seeds start at 2,000,000 and are refused by the training env.
 - **Environment** (`learning/reach_env.py`): realistic sim, every assumed realism parameter randomized x0.5-1.5 per
   episode, and either nobody in view (the shield's 5 cm/s blind crawl, as on the real arm's first moves) or a person
   far away (full speed). 12 s episodes. Reward: minus the TRUE tool distance, +1 within 1 cm, a small jerk cost, -2
   per tick in Fault; episodes never end early, so faulting can't pay.
-- **Shield vs a hostile policy** (tested): driving the joints straight at a pose 14.5 cm below the table stops the
-  lowest arm point at 2.00 cm (`min_z`); driving at 47.6 cm of reach stops the tool at 45.0 cm (`max_radius`).
+- **Shield vs a hostile policy** (tested): stepping the tool at full scale toward a point under the table stops the
+  lowest arm point at 2.00 cm (`min_z`). The shield's `max_radius` rule had no direct test; it has one now (pushed at
+  a 47.6 cm pose, the tool stops at 45.0 cm). The policy's own tool steps stall at ~44 cm, short of that limit.
 
 **IK baseline, 200 held-out cases, realistic sim (nominal):**
 
@@ -327,6 +329,39 @@ anything harder. IK already solves reaching, so the learned policy only has to c
 
 Not claimed until it is measured: transfer to the real arm. That needs the calibration finished and the tool's true
 position measured from outside the robot (its own joint readings can't show calibration error).
+
+**What happened (five training runs; every change decided on training or validation cases):**
+
+| Run | Design | Finding | Change |
+|---|---|---|---|
+| 1 | Joint steps, world-frame error | Learned the yaw (end point vs goal correlation +0.99), not reach-out (0.00): 0% of training goals | Error in the arm's own plane; joint velocities |
+| 2 | + arm-plane error, velocities | ~3.5 cm mean error by 1.3M steps, then training collapsed to ~10 cm | Learning rate decays to 0; KL early stop; keep the best validation checkpoint |
+| 3 | + stabilized PPO | Best 12% validation success, 2.1 cm; collapsed again after 3M | Joint steps abandoned: **held-out (first use): 3.5% / 1.5% success, fails** |
+| 4 | Tool steps + IK | Stable but stops pushing within ~2 cm (asks for 2% of the remaining error per tick) | Fine error input (1 cm = 0.5); exploration noise +-7 -> +-4 mm |
+| 5 | + fine error, less noise | 90% on the 25 selection cases, 0.42 cm median | **held-out (second use), below** |
+
+**Run 5 on the held-out cases (second use of that set):**
+
+| 200 held-out cases | IK, nobody in view | Learned, nobody in view | IK, person far | Learned, person far |
+|---|---|---|---|---|
+| Success | 95.5% | **85.5%** | 98.5% | 96.0% |
+| Final error, median / p95 | 0.46 / 0.92 cm | 0.50 / 21.5 cm | 0.37 / 0.66 cm | 0.43 / 0.75 cm |
+| Time to reach, median | 5.58 s | 5.42 s | 1.36 s | **2.30 s** |
+| Faults | 0 | 0 | 0 | 0 |
+| Ticks the shield refused a move | 0.08 | 10.5 | 0.14 | 10.2 |
+| Randomized physics: success | 95.5% | 85.5% | 99.5% | 96.5% |
+
+Criteria: 1 pass; 2 **fails** with nobody in view (85.5% < 90%), passes with a person far away; 3 passes with nobody
+in view, **fails** at full speed (2.30 s > 2.04 s); 4 passes (85.5% >= 85%, just); 5 **passes**: through
+`run_arm.py --task reach` the policy file ends 0.38 cm from the goal on the sim and 0.23 cm on the fake board (the
+real ESP32 driver and protocol against a simulated board). So the pipeline works, and the policy is as accurate as
+IK when it arrives, but it doesn't meet every criterion.
+
+Why it fails (100 validation cases): it moves the tool in nearly straight lines and leans on the shield (about 2,500
+workspace refusals): where the straight path is blocked by the table or a joint limit it gets stuck (11% with nobody
+in view, 6% at full speed), where IK, moving in joint space, goes around. On long moves at 5 cm/s it is also slower
+than IK and runs out of time (12%). The 25 cases used to pick the checkpoint said 90%; 100 validation cases say 75%
+with nobody in view: too few to choose by.
 
 
 

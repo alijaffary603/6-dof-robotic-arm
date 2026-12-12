@@ -8,10 +8,21 @@ the IK baseline, not beat it.
 Two tasks behind the same interface. Like every task they only PROPOSE: ControlCore still runs the motion
 limiter, the states, the fault monitor and the safety shield, which no policy can bypass.
   - IKReach (baseline): solves IK for the goal once, then lets the motion limiter take the arm there.
-  - LearnedReach: a policy steps the joints, q_target = q_ref + MAX_LEAD * action, action in [-1, 1]^5.
+  - LearnedReach: a policy moves the TOOL: target = tool + MAX_STEP * action, action in [-1, 1]^3 (x, y, z), and
+    one small IK step from the reference turns that into joint targets (the action space most manipulation RL
+    uses, and the one grasping will build on). The policy has to learn how far to lead under latency and
+    backlash, the shield's two speed caps, and stopping on the goal without overshooting.
     Training sets `pending_action` (learning/reach_env.py); deployment passes `policy`.
+    It sees the goal error in the ARM'S OWN PLANE (turned by the yaw angle into reach-out / sideways / up), twice:
+    coarse (dm) and fine (saturating at +-2 cm, so 1 cm reads 0.5), and the joints' velocities (the motion
+    limiter's momentum). Without the fine copy the policy all but stopped pushing within ~2 cm of the goal (a
+    step of 2% of the remaining error per tick): a 1 cm error was an input of 0.1.
+    Joint-space actions were tried first (q_target = q_ref + 0.2 rad x action, 5-D): the policy got to ~2 cm but
+    never reliably within 1 cm, and training collapsed twice after ~2-3M steps; held out: 3.5% / 1.5% success
+    (docs/architecture.md).
 
-Cases (start pose + goal) come from seeds: REACH_TRAIN_SEEDS for training, REACH_EVAL_SEEDS held out.
+Cases (start pose + goal) come from seeds: REACH_TRAIN_SEEDS for training, REACH_VAL_SEEDS for picking a checkpoint
+while training, REACH_EVAL_SEEDS held out for the final evaluation.
 """
 
 from __future__ import annotations
@@ -25,7 +36,8 @@ from ..kinematics import ArmChain, solve_ik
 from ..safety import HumanObservation, SafetyShield
 from ..skills.handover import Proposal
 
-REACH_TRAIN_SEEDS = range(0, 1_000_000)
+REACH_TRAIN_SEEDS = range(0, 900_000)
+REACH_VAL_SEEDS = range(900_000, 900_200)  # checkpoint selection during training: never the held-out set
 REACH_EVAL_SEEDS = range(2_000_000, 2_000_200)
 
 # Where goals may be: in front of the robot, above the table, inside the shield's reach limit (0.45 m).
@@ -35,8 +47,12 @@ ARM_CLEARANCE = 0.05  # m: every MOVING arm point of a sampled pose at least thi
 LIMIT_MARGIN_DEG = 10.0  # sampled poses stay this far inside the joint limits
 MIN_MOVE = 0.05  # m: a goal at least this far from the start
 
-MAX_LEAD = 0.2  # rad: how far ahead of the reference one action may put a joint target
-OBS_SIZE = 17  # goal - tool (3), tool (3), q_ref (5), last action (5), person visible (1)
+MAX_STEP = 0.02  # m: how far ahead of the tool one action may put the tool target
+ACTION_SIZE = 3  # x, y, z of the tool step (robot frame)
+OBS_SIZE = 23  # goal - tool in the arm plane: coarse (3) and fine (3); tool in the arm plane (3), q_ref (5),
+#                joint velocity (5), last action (3), person visible (1)
+FINE_RANGE = 0.02  # m: the fine error copy saturates here
+DT = 0.02  # s between ticks (ControlCore's period)
 
 
 def _moving_points(chain: ArmChain, shield: SafetyShield) -> np.ndarray:
@@ -113,35 +129,49 @@ class LearnedReach:
     """A policy steps the joints toward the goal. Same class for training and deployment."""
 
     def __init__(self, chain: ArmChain, perception_timeout: float, goal: np.ndarray | None = None,
-                 policy: Callable[[np.ndarray], np.ndarray] | None = None):
+                 policy: Callable[[np.ndarray], np.ndarray] | None = None, dt: float = DT):
         self.chain = chain
         self.perception_timeout = perception_timeout
+        self.dt = dt
+        self._last_q_ref: np.ndarray | None = None  # the reference at the previous tick (for joint velocities)
         self.policy = policy  # obs -> action in [-1, 1]^5 (deployment); None: use pending_action (training)
-        self.pending_action = np.zeros(5)
-        self.last_action = np.zeros(5)
+        self.pending_action = np.zeros(ACTION_SIZE)
+        self.last_action = np.zeros(ACTION_SIZE)
         self.goal: np.ndarray | None = None
         if goal is not None:
             self.set_goal(goal)
 
     def set_goal(self, goal) -> None:
         self.goal = np.asarray(goal, dtype=float)
-        self.last_action = np.zeros(5)
+        self.last_action = np.zeros(ACTION_SIZE)
 
     def observation(self, q_ref: np.ndarray, person_visible: bool) -> np.ndarray:
         """What the policy sees: only what the real robot knows (its reference, the goal, whether a person is
-        in view, which sets the shield's speed cap). Never the true or measured tool position."""
+        in view, which sets the shield's speed cap). Never the true or measured tool position. Goal error in dm
+        and, fine, in units of 2 cm (saturating); tool position in units of 20 cm; angles and rad/s over pi."""
         tool = self.chain.fk(q_ref)[:3, 3]
         goal = tool if self.goal is None else self.goal
-        return np.concatenate([goal - tool, tool, q_ref, self.last_action, [float(person_visible)]]).astype(np.float32)
+        c, s = np.cos(q_ref[0]), np.sin(q_ref[0])
+        to_arm = np.array([[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]])  # world -> the arm's vertical plane
+        last = q_ref if self._last_q_ref is None else self._last_q_ref
+        velocity = (q_ref - last) / self.dt
+        error = to_arm @ (goal - tool)
+        return np.concatenate([10.0 * error, np.clip(error / FINE_RANGE, -1.0, 1.0), 5.0 * to_arm @ tool,
+                               q_ref / np.pi, velocity / np.pi, self.last_action,
+                               [float(person_visible)]]).astype(np.float32)
 
     def propose(self, q_ref: np.ndarray, human: HumanObservation | None, now: float, meas=None) -> Proposal | None:
         if self.goal is None:
+            self._last_q_ref = np.array(q_ref, dtype=float)
             return None
         if self.policy is not None:
             action = np.asarray(self.policy(self.observation(q_ref, _visible(human, now, self.perception_timeout))),
                                 dtype=float)
         else:
             action = self.pending_action
+        self._last_q_ref = np.array(q_ref, dtype=float)  # AFTER the observation: training builds it the same way
         action = np.clip(action, -1.0, 1.0)
         self.last_action = action
-        return Proposal(self.chain.clamp(q_ref + MAX_LEAD * action), self.goal.copy())
+        target = self.chain.fk(q_ref)[:3, 3] + MAX_STEP * action
+        ik = solve_ik(self.chain, target, q_ref, max_iterations=20)  # a small step from the reference: converges fast
+        return Proposal(self.chain.clamp(ik.q), self.goal.copy(), ik)

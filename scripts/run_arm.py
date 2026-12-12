@@ -6,6 +6,7 @@
     .venv/bin/mjpython scripts/run_arm.py --viewer               # simulated arm in the 3D viewer
     .venv/bin/python scripts/run_arm.py --task keyboard --hand none   # drive the arm yourself (see below)
     .venv/bin/mjpython scripts/run_arm.py --task handover --viewer   # full handover with a simulated person
+    .venv/bin/python scripts/run_arm.py --task reach --goal 0.25,0.05,0.20  # RL step 1: the learned reach policy
 
 Keys (when run in a terminal): e enable · s start · h hold · r resume · x stop · d disable ·
 a acknowledge a fault · q quit. Without a terminal (or with --auto) it enables and starts by itself.
@@ -20,6 +21,13 @@ the tool, m switches to single joints (1-5 pick, +/- move), o/c open/close the g
 The state keys become CAPITALS there (E S H R X D A), since the letters move the arm. With
 --hand none the shield sees no person and limits the arm to its blind crawl (5 cm/s): the safe way to
 make the real arm's first moves.
+
+--task reach (RL step 1, robot_assistant/learning/reach.py) brings the tool point to --goal (x,y,z in m; it must be
+inside the work box the policy was trained on) with the learned policy (data/models/reach_ppo.zip; train it with
+scripts/train_rl.py --task reach) or the IK baseline (--reach-controller ik). It defaults to --hand none: nobody in
+view, so the shield keeps the arm at its blind crawl (5 cm/s). At the end it prints how far the tool ended from the
+goal by the arm's OWN joint readings. On the real arm, also measure the true position from outside: joint readings
+can't show calibration error.
 
 Every tick (50 Hz): read the arm -> ControlCore (faults, state, task, motion limiter, safety shield)
 -> command the arm. On exit it prints loop timing: this runs on macOS, which is soft real-time, so
@@ -108,11 +116,15 @@ def pretend_calibrated(cfg):
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--arm", choices=["sim", "fake", "real"], default="sim")
-    ap.add_argument("--task", choices=["follow", "handover", "keyboard"], default="follow",
+    ap.add_argument("--task", choices=["follow", "handover", "keyboard", "reach"], default="follow",
                     help="follow: offer the empty gripper to the hand. handover: pick the tool and hand it "
-                         "over. keyboard: drive the arm yourself")
-    ap.add_argument("--hand", choices=["synthetic", "camera", "none"], default="synthetic",
-                    help="none: no person in view (the shield then limits the arm to its blind crawl)")
+                         "over. keyboard: drive the arm yourself. reach: bring the tool to --goal (RL step 1)")
+    ap.add_argument("--hand", choices=["synthetic", "camera", "none"], default=None,
+                    help="none: no person in view (the shield then limits the arm to its blind crawl). "
+                         "Default: none for --task reach, synthetic otherwise")
+    ap.add_argument("--goal", default="0.25,0.05,0.20", help="reach: x,y,z of the goal in m (robot frame)")
+    ap.add_argument("--reach-controller", choices=["learned", "ik"], default="learned",
+                    help="reach: the learned policy (data/models/reach_ppo.zip) or the IK baseline")
     ap.add_argument("--camera", default="main", help="camera name in robot.yaml (calibrated)")
     ap.add_argument("--seconds", type=float, default=None, help="stop after this long (default: until q)")
     ap.add_argument("--auto", action="store_true", help="enable and start automatically")
@@ -129,6 +141,7 @@ def main() -> None:
                     help="cpp: the whole 100 Hz loop runs in a C++ thread (fake/real arm, follow task); Python "
                          "only feeds it the hand and keys")
     args = ap.parse_args()
+    args.hand = args.hand or ("none" if args.task == "reach" else "synthetic")
 
     cfg = load_config()
     if args.runtime == "cpp":
@@ -152,8 +165,11 @@ def main() -> None:
             print(f"board: firmware {arm.info['firmware']}, servo IDs {arm.info['ids']}")
 
         # ---- task (decided first: the full handover in sim brings its own simulated person)
-        teleop = handover = world = person = None
-        if args.task == "keyboard":
+        teleop = handover = world = person = reach = None
+        if args.task == "reach":
+            reach = make_reach(args, cfg, arm.chain)
+            task = reach
+        elif args.task == "keyboard":
             from robot_assistant.skills.teleop import KeyboardTeleop
 
             task = teleop = KeyboardTeleop(arm.chain, cfg.safety, cfg.joint_names)
@@ -239,6 +255,7 @@ def main() -> None:
 
         # ---- loop
         compute_ms, late_ms, started = [], [], False
+        meas = None
         next_tick, last_status = clock(), 0.0
         while True:
             now = clock()
@@ -312,7 +329,9 @@ def main() -> None:
                 last_status = now
                 reasons = ",".join(r for r in (out.shield.reasons if out.shield else []) if r != "joint_limit")
                 faults = _core.fault.describe(core.sm.faults) or "-"
-                extra = (teleop.describe() if teleop is not None else
+                extra = (f"reach: {np.linalg.norm(arm.chain.fk(meas.position)[:3, 3] - reach.goal) * 100:5.1f} cm "
+                         f"to the goal ({args.reach_controller})" if reach is not None else
+                         teleop.describe() if teleop is not None else
                          f"handover: {handover.phase}" if handover is not None else
                          f"hand: {'seen' if human is not None else 'none'}")
                 print(f"\r{str(core.state):9s} faults: {faults:16s} shield: {reasons or '-':24s} {extra:48s}",
@@ -325,6 +344,31 @@ def main() -> None:
         print(f"Tick start lateness: p99 {np.percentile(late, 99):.2f} ms, max {late.max():.2f} ms, "
               f"{int(np.sum(late > DT * 1000 / 2))} ticks more than half a period late (soft real-time).")
     print(f"final state: {core.state}")
+    if reach is not None and meas is not None:
+        tool = arm.chain.fk(meas.position)[:3, 3]
+        print(f"reach ({args.reach_controller}): goal {np.round(reach.goal, 3).tolist()} m; the tool ended "
+              f"{np.linalg.norm(tool - reach.goal) * 100:.2f} cm away by the arm's own joint readings"
+              + ("" if args.arm == "sim" else " (on the real arm, measure the true position from outside too)"))
+
+
+def make_reach(args, cfg, chain):
+    """The reach task: learned policy or IK baseline, for a goal inside the work box the policy was trained on."""
+    from robot_assistant.config import PROJECT_ROOT
+    from robot_assistant.learning.reach import MAX_RADIUS, WORK_BOX, IKReach, LearnedReach
+
+    goal = np.array([float(v) for v in args.goal.split(",")])
+    if goal.shape != (3,) or not all(lo <= g <= hi for g, (lo, hi) in zip(goal, WORK_BOX)) \
+            or np.hypot(goal[0], goal[1]) > MAX_RADIUS:
+        sys.exit(f"--goal {args.goal}: must be x,y,z inside the work box {WORK_BOX} m, within {MAX_RADIUS} m "
+                 "of the base axis (where the policy was trained)")
+    if args.reach_controller == "ik":
+        return IKReach(chain, goal)
+    path = PROJECT_ROOT / "data" / "models" / "reach_ppo.zip"
+    if not path.exists():
+        sys.exit(f"no trained reach policy at {path}: run scripts/train_rl.py --task reach (or --reach-controller ik)")
+    from robot_assistant.learning.residual import load_policy
+
+    return LearnedReach(chain, cfg.safety.perception_timeout, goal=goal, policy=load_policy(str(path)))
 
 
 def run_cpp(args, cfg) -> None:
