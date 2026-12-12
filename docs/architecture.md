@@ -249,6 +249,27 @@ ControlCore, so a hostile network is still stopped by the shield (tested). Train
 every assumed realism parameter randomized ×0.5–1.5 per episode, and PPO (Stable-Baselines3) on 8 parallel sims at
 about 11,000 steps/s (220× real time). 5M steps (27.8 h of simulated handovers) take about 7.5 minutes.
 
+**Current arm (new gripper and wrist, 2026-12-12 CAD; policy retrained on it, 5M steps):**
+
+| 100 held-out eval scenarios, realistic sim | Reactive (1) | Predictive (2) | Learned residual (3) |
+|---|---|---|---|
+| Error vs the true hand | **6.04 cm** | 6.12 cm | 6.12 cm |
+| Time within 2 cm | 19.8% | **27.3%** | 24.4% |
+| p95 error | **14.7 cm** | 15.7 cm | 15.4 cm |
+| Shield refusals near the hand (ticks) | 19.3 | 19.7 | **15.7** |
+| Scenarios ending in a fault (safe hold) | 0 | 0 | 0 |
+
+**Honest summary: on the new arm the learned residual gives no gain.** It ties the predictive controller on mean error,
+is behind it on time within 2 cm, and only keeps its edge on refusals near the hand. On the old arm it was a small gain
+(table below). Every controller lost about 1 cm with the new gripper, and that is the arm, not the code: the same code
+on the old arm still gives the old numbers (reactive 4.99 cm), and the perfect sim shows the same +1 cm (4.08 -> 5.09
+cm). With a hand that stands still both arms settle on the offer point equally well (0.4-0.6 cm), so reach isn't the
+problem; following a moving hand is. The shield slows the new arm more often (e.g. 17% vs 10.5% of the time with the
+hand still at 44 cm), likely because the shorter gripper puts the wrist and its servo closer to the hand. Which arm
+point triggers it hasn't been pinned down. This eval set has now been used for three policies.
+
+*Old arm (gripper 4.3 cm longer, until 2026-12-11):*
+
 | 100 held-out eval scenarios, realistic sim | Reactive (1) | Predictive (2) | Learned residual (3) |
 |---|---|---|---|
 | Error vs the true hand | 4.99 cm | 5.08 cm | **4.92 cm** (first eval: 4.81) |
@@ -257,7 +278,7 @@ about 11,000 steps/s (220× real time). 5M steps (27.8 h of simulated handovers)
 | Shield refusals near the hand (ticks) | 18.0 | 18.4 | **16.6** |
 | Scenarios ending in a fault (safe hold) | 0 | 0 | 1 (elbow tracking, at speed) |
 
-**Honest summary: a small gain, not a breakthrough.** Lunging hands dominate the error, and no controller can follow a
+On the old arm: a small gain, not a breakthrough. Lunging hands dominate the error, and no controller can follow a
 hand faster than the shield lets the arm move. The first run was *worse than doing nothing* (9.2 cm), for three classic
 reasons, all fixed and tested:
 1. Exploration noise of ±5 cm, larger than the errors being corrected. Fixed with `log_std_init` −2.

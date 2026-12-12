@@ -111,9 +111,10 @@ faults:                      # fault monitor thresholds: any of these -> Fault, 
   max_voltage: 12.9          # V: a full 3S pack is 12.6 V
   servo_status_mask: 0xFF    # which ST3215 status bits count as errors (check on hardware)
 
-# Tool rack: where each tool waits. Reachable spots are limited on this arm (the gripper is 21.5 cm
-# long): this one was found by searching grasp + approach + lift-out poses, 21 deg inside every joint
-# limit. The rack holds the tool tilted 20 deg down, handle pointing outward. Measure the real rack.
+# Tool rack: where each tool waits. Reachable spots are limited on this arm: this one was found (with
+# the old 21.5 cm gripper) by searching grasp + approach + lift-out poses. Re-checked with the new 17.2 cm
+# gripper (2026-12-12): every pose on the path is reachable, 24.7 deg inside every joint limit (elbow).
+# The rack holds the tool tilted 20 deg down, handle pointing outward. Measure the real rack.
 tools:
   screwdriver:
     grasp: [0.247, -0.247, 0.10]     # m: the point the gripper closes on (shaft, next to the handle)

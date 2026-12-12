@@ -98,9 +98,9 @@ streaming app and pass its URL: `--camera http://<phone-ip>:<port>/video`.
 | What | Result |
 |---|---|
 | Follow a smoothly moving hand (perfect sim) | 0.5 cm mean error, within 2 cm 100% of the time |
-| 100 seeded eval scenarios, realistic sim (latency, backlash, friction, noise, camera lag and drops) | 4.9 cm mean error, 0 faults |
-| Full handover: rack → person → home | 12.6 s, no faults; lets go only when the person pulls on the handle |
-| Three controllers on 100 held-out scenarios (reactive / predictive / learned PPO residual) | mean error 4.99 / 5.08 / **4.92** cm; time within 2 cm 23 / 31 / **33**% |
+| 100 seeded eval scenarios, realistic sim (latency, backlash, friction, noise, camera lag and drops) | 6.0 cm mean error, 0 faults (4.9 cm with the old, 4.3 cm longer gripper) |
+| Full handover: rack → person → home | 12.8 s, no faults; lets go only when the person pulls on the handle |
+| Three controllers on 100 held-out scenarios (reactive / predictive / learned PPO residual) | mean error **6.04** / 6.12 / 6.12 cm; time within 2 cm 20 / **27** / 24% (new gripper: the learned residual's earlier small gain is gone, see [Stage 8](docs/architecture.md)) |
 | RL training (8 parallel sims, randomized physics) | 5M steps in ~7.5 min (220× real time) |
 | Control tick, all in C++ (`--runtime cpp`, 100 Hz) | compute p50 0.07 ms, p99 0.2 ms; ticks start ~1.8 ms late (macOS) |
 | Voice ("hand me the screwdriver", synthesized speech) | recognized and acted on; anything off-list rejected |

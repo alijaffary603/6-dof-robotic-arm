@@ -184,6 +184,9 @@ def hide_markers(arm: SimArm) -> None:
 
 def gripper(cfg, out, sc):
     arm = SimArm(cfg)
+    if arm.fixed_claw:
+        out.path.unlink(missing_ok=True)  # a recording of an earlier, moving claw would be stale
+        return ["not recorded: the CAD claw has no joint (its mates are fixed), so nothing in it moves"]
     m, d = arm.model, arm.data
     mesh_ids = [m.mesh(n).id for n in PAD_MESHES]
     pads = [i for i in range(m.ngeom) if m.geom_dataid[i] in mesh_ids]
