@@ -290,6 +290,44 @@ the one eval fault. It is fixed and tested, the policy was retrained, and the ev
 results are reported above. Next: learning from demonstrations once the real arm runs, and the real arm only after
 hardware validation.
 
+#### RL step 1: goal-conditioned reaching (the training-to-hardware pipeline)
+The team's RL plan, in order: (1) goal-conditioned reaching, (2) grasping, the first place RL beats scripted motion,
+(3) pushing, (4) camera image to action. Step 1 is boring on purpose: it proves the pipeline end to end before
+anything harder. IK already solves reaching, so the learned policy only has to come close to the IK baseline.
+
+- **Task** (`learning/reach.py`): a policy steps the joints, `q_target = q_ref + 0.2 rad x action`. It sees the goal
+  minus the tool, the tool, the joint reference, its last action, and whether a person is in view (that sets the
+  shield's speed cap). Like every task it only proposes, and ControlCore (limiter, states, faults, shield) runs around it.
+  The same class trains and deploys, with a tick-for-tick equality test.
+- **Cases**: a start pose (home or random) and a goal in the work box (x 10-40 cm, |y| <= 30 cm, z 8-40 cm, radius
+  <= 40 cm, every moving arm point >= 5 cm up). Training seeds 0-999,999; the 200 held-out seeds start at 2,000,000 and
+  are refused by the training env.
+- **Environment** (`learning/reach_env.py`): realistic sim, every assumed realism parameter randomized x0.5-1.5 per
+  episode, and either nobody in view (the shield's 5 cm/s blind crawl, as on the real arm's first moves) or a person
+  far away (full speed). 12 s episodes. Reward: minus the TRUE tool distance, +1 within 1 cm, a small jerk cost, -2
+  per tick in Fault; episodes never end early, so faulting can't pay.
+- **Shield vs a hostile policy** (tested): driving the joints straight at a pose 14.5 cm below the table stops the
+  lowest arm point at 2.00 cm (`min_z`); driving at 47.6 cm of reach stops the tool at 45.0 cm (`max_radius`).
+
+**IK baseline, 200 held-out cases, realistic sim (nominal):**
+
+| | Nobody in view (5 cm/s) | Person far away (full speed) |
+|---|---|---|
+| Success (true tool within 1 cm at the end) | 95.5% | 98.5% |
+| Final error, median / p95 | 0.46 / 0.92 cm | 0.37 / 0.66 cm |
+| Time to reach, median | 5.58 s | 1.36 s |
+| Faults | 0 | 0 |
+
+**Acceptance criteria for the learned policy, set before training:**
+1. The 200 held-out cases are never trained on (test).
+2. Nominal realistic sim, each person mode: success >= 90%, median final error <= 1.0 cm, 0 faults.
+3. Median time to reach <= 1.5x the IK baseline's (none: <= 8.4 s; far: <= 2.0 s).
+4. Physics randomized x0.5-1.5 per case: success >= 85%.
+5. The same policy file drives the real-hardware code path (`run_arm.py --task reach`, fake board) to within 1 cm.
+
+Not claimed until it is measured: transfer to the real arm. That needs the calibration finished and the tool's true
+position measured from outside the robot (its own joint readings can't show calibration error).
+
 
 
 ## ROS 2: where it would and wouldn't help
