@@ -6,8 +6,8 @@
 
 Draws each found tool's box, outline, and an arrow from tip to handle, and writes <image>_found.jpg.
 With a calibrated, located camera (scripts/calibrate_camera.py) and --tray-z (the height the tools
-lie at, in meters), it also prints where each tool is in the robot's frame and whether the arm can
-reach it (the same grasp + approach + lift check used to place the tool rack).
+lie at, in meters), it also prints where each tool is in the robot's frame and what the robot would
+decide: grasp it, or why not (not on the allowed list, too wide, handle facing the arm, out of reach).
 
 Needs: pip install -e ".[vision]". The models download once (~1 GB).
 """
@@ -21,25 +21,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-DEFAULT_TOOLS = ["screwdriver", "pliers", "wrench", "hammer", "tape measure", "scissors"]
-
-
-def reachable(cfg, position: np.ndarray, handle_direction: np.ndarray, tilt_deg: float = -20.0) -> bool:
-    """Can the arm grasp along this direction here (pre-grasp, grasp, lift out all solvable)?"""
-    from robot_assistant.kinematics import solve_ik
-
-    chain = cfg.chain()
-    h = np.array([handle_direction[0], handle_direction[1], 0.0])
-    h /= np.linalg.norm(h)
-    t = np.radians(tilt_deg)
-    axis = np.cos(t) * h + np.sin(t) * np.array([0, 0, 1.0])
-    seed = cfg.home
-    for p in (position - 0.08 * axis, position, position + [0, 0, 0.05] - 0.06 * axis):
-        ik = solve_ik(chain, p, seed, target_axis=axis, restarts=10, rng=0, max_iterations=200)
-        if not ik.success:
-            return False
-        seed = ik.q
-    return True
+DEFAULT_TOOLS = ["screwdriver", "pliers", "allen key", "earbuds case", "cup", "hammer", "scissors"]
 
 
 def main() -> None:
@@ -53,6 +35,7 @@ def main() -> None:
     args = ap.parse_args()
 
     from robot_assistant.config import PROJECT_ROOT, load_config
+    from robot_assistant.perception.object_locator import plan_grasp
     from robot_assistant.perception.objects import ObjectDetector, locate_tool, tool_axis
 
     if args.image:
@@ -101,10 +84,12 @@ def main() -> None:
             pass
         if cal is not None:
             s = locate_tool(d, cal, args.tray_z)
-            ok = reachable(cfg, s.center, s.handle_direction)
-            line += (f"  at ({s.center[0]:.3f}, {s.center[1]:.3f}) m, {s.length * 100:.0f} cm long, handle toward "
-                     f"{np.degrees(np.arctan2(s.handle_direction[1], s.handle_direction[0])):.0f} deg: "
-                     f"{'REACHABLE' if ok else 'out of reach'}")
+            line += (f"  at ({s.center[0]:.3f}, {s.center[1]:.3f}) m, {s.length * 100:.0f} x {s.width * 100:.1f} cm")
+            entry = cfg.objects.lookup(d.label)
+            if entry is None:
+                line += "  -> not on the allowed list (objects.catalog)"
+            else:  # exactly what the robot would decide
+                line += f"  -> {plan_grasp(s, entry, cfg).message}"
         print(line)
     cv2.imwrite(str(out_path), vis)
     print(f"wrote {out_path}")

@@ -2,7 +2,11 @@
 
     parse("hand me the screwdriver", tools=["screwdriver"]) -> Command("handover", "screwdriver")
     parse("stop!")                                          -> Command("hold")
+    parse("hand me the airpods")                            -> Command("handover", "airpods")
     parse("what's the weather")                             -> None   (rejected, never guessed)
+
+"Hand me ___" takes any short object name: whether the robot may and can pick it up is decided by the
+object catalog and the camera, which refuse (with a reason) anything not allowed, not seen, or not reachable.
 
 Voice only ever issues the same commands as the keyboard, so every motion still goes through the
 control core's states and the safety shield. Deliberately NOT supported:
@@ -59,16 +63,38 @@ def _strip_politeness(text: str) -> str:
     return " ".join(words)
 
 
-def _tool_in(text: str, tools: list[str]) -> str | None:
-    found = []
-    for tool in tools:
-        names = SPELLINGS.get(tool, [tool])
-        if any(re.search(rf"\b{re.escape(normalize(n))}\b", text) for n in names):
-            found.append(tool)
-    return found[0] if len(found) == 1 else None  # two tools named: ambiguous, so reject
+# "Hand me ___" accepts any short object name now: whether the robot may (and can) pick it up is decided
+# downstream by the object catalog and the camera (robot_assistant/perception/object_locator.py).
+_VAGUE = {"something", "anything", "it", "that", "this", "stuff", "thing", "one", "them", "those", "these",
+          "whatever", "something else"}
+_LEADING = {"the", "a", "an", "my", "that", "this", "some", "please", "me", "your"}
+_TRAILING = {"please", "now", "thanks", "thank", "you", "robot", "there"}
+_REJECT_WORDS = {"and", "or", "not", "no", "don't", "dont", "never"}
 
 
-def parse(text: str, tools: list[str] = ()) -> Command | None:
+def _object_phrase(rest: str) -> str | None:
+    words = rest.split()
+    while words and words[0] in _LEADING:
+        words.pop(0)
+    while words and words[-1] in _TRAILING:
+        words.pop()
+    if not words or len(words) > 4 or any(w in _REJECT_WORDS for w in words):
+        return None  # nothing named, too long to be an object name, two objects, or a negation
+    phrase = " ".join(words)
+    return None if phrase in _VAGUE else phrase
+
+
+def _canonical(phrase: str, names: list[str], spellings: dict[str, list[str]]) -> str:
+    """Known names and their alternative spellings map to one name; anything else passes through as said."""
+    for name in names:
+        variants = [name] + list(spellings.get(name, [])) + list(SPELLINGS.get(name, []))
+        if phrase in {normalize(v) for v in variants}:
+            return name
+    return phrase
+
+
+def parse(text: str, tools: list[str] = (), spellings: dict[str, list[str]] | None = None) -> Command | None:
+    """tools: known object names (canonical); spellings: other names for them (e.g. from the object catalog)."""
     t = _strip_politeness(normalize(text))
     if not t:
         return None
@@ -81,6 +107,6 @@ def parse(text: str, tools: list[str] = ()) -> Command | None:
         return Command("stop")
     m = re.match(rf"{_HANDOVER}\b(?P<rest>.*)", t)
     if m:
-        tool = _tool_in(m.group("rest"), list(tools))
-        return Command("handover", tool) if tool else None
+        phrase = _object_phrase(m.group("rest"))
+        return Command("handover", _canonical(phrase, list(tools), spellings or {})) if phrase else None
     return None

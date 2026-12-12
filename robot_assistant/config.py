@@ -160,6 +160,34 @@ class ToolConfig:
 
 
 @dataclass(frozen=True)
+class CatalogEntry:
+    name: str
+    grasp: str  # "handle": offered handle-first (tools) | "present": held out as is (AirPods case, cup)
+    mass_g: float
+    handle_fraction: float = 0.45  # handle tools: share of the length that is handle
+    spellings: tuple[str, ...] = ()  # other names people (or speech recognition) use for it
+    query: str | None = None  # what to ask the detector for, if not the name
+
+
+@dataclass(frozen=True)
+class ObjectsConfig:
+    """What the robot may pick up when it finds it with the camera. Anything else is refused."""
+
+    tray_z: float = 0.10  # m: height of the surface / holders objects rest on
+    approach_tilt_deg: float = -25.0  # gripper approach below horizontal (this arm can't reach straight down)
+    max_mass_g: float = 200.0  # servo torque budget (docs/hardware.md)
+    allow_unknown: bool = False
+    catalog: tuple[CatalogEntry, ...] = ()
+
+    def lookup(self, said: str) -> CatalogEntry | None:
+        said = said.lower().strip()
+        for e in self.catalog:
+            if said == e.name or said in e.spellings:
+                return e
+        return None
+
+
+@dataclass(frozen=True)
 class HandoverConfig:
     gap: float = 0.10  # m between the handle's end and the palm when offering (keep > safety.stop_distance)
     approach_speed: float = 0.05  # m/s for the straight-line moves into and out of the rack
@@ -199,6 +227,7 @@ class RobotConfig:
     gripper_servo: GripperServoConfig | None = None
     tools: dict[str, ToolConfig] | None = None  # the tool rack (None: no tools configured)
     handover: HandoverConfig = HandoverConfig()
+    objects: ObjectsConfig = ObjectsConfig()
 
     @property
     def joint_names(self) -> list[str]:
@@ -305,7 +334,22 @@ def _parse(raw: dict) -> RobotConfig:
                                 shaft=float(t["shaft"]))
                for name, t in raw["tools"].items()} if raw.get("tools") else None,
         handover=HandoverConfig(**{k: float(v) for k, v in (raw.get("handover") or {}).items()}),
+        objects=_objects(raw.get("objects")),
     )
+
+
+def _objects(section: dict | None) -> ObjectsConfig:
+    if not section:
+        return ObjectsConfig()
+    catalog = tuple(
+        CatalogEntry(name=str(name).lower(), grasp=str(e["grasp"]), mass_g=float(e["mass_g"]),
+                     handle_fraction=float(e.get("handle_fraction", 0.45)),
+                     spellings=tuple(str(s).lower() for s in e.get("spellings", ())), query=e.get("query"))
+        for name, e in (section.get("catalog") or {}).items())
+    return ObjectsConfig(tray_z=float(section.get("tray_z", 0.10)),
+                         approach_tilt_deg=float(section.get("approach_tilt", -25.0)),
+                         max_mass_g=float(section.get("max_mass_g", 200.0)),
+                         allow_unknown=bool(section.get("allow_unknown", False)), catalog=catalog)
 
 
 MOTION_KEYS = {"max_acceleration": "max_acceleration_dps2", "max_jerk": "max_jerk_dps3"}
@@ -387,6 +431,11 @@ def _validate(cfg: RobotConfig, path: Path) -> None:
         problems.append("arm.max_joint_speed must be positive")
     if cfg.cad is not None and not (PROJECT_ROOT / cfg.cad.file).is_file():
         problems.append(f"cad.file not found: {cfg.cad.file}")
+    for e in cfg.objects.catalog:
+        if e.grasp not in ("handle", "present"):
+            problems.append(f"objects.catalog.{e.name}: grasp must be 'handle' or 'present'")
+        if e.mass_g > cfg.objects.max_mass_g:
+            problems.append(f"objects.catalog.{e.name}: {e.mass_g} g is over max_mass_g {cfg.objects.max_mass_g}")
     if cfg.handover.gap <= cfg.safety.stop_distance:
         problems.append("handover.gap must be larger than safety.stop_distance (the shield stops the handle there)")
     m = cfg.motion

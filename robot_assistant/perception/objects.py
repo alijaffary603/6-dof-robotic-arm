@@ -44,6 +44,7 @@ class ToolAxis2D:
     length: float  # pixels, end to end along the axis
     handle_end: np.ndarray  # pixel
     tip_end: np.ndarray  # pixel
+    width: float = 0.0  # pixels across the axis at the widest part (95th percentile)
 
 
 @dataclass
@@ -55,6 +56,7 @@ class ToolSighting:
     length: float  # m
     handle_end: np.ndarray  # m, robot frame
     tip_end: np.ndarray  # m, robot frame
+    width: float = 0.0  # m across the axis at the widest part (what the gripper has to span)
 
 
 class ObjectDetector:
@@ -128,7 +130,8 @@ def tool_axis(mask: np.ndarray) -> ToolAxis2D:
     width = lambda sel: np.percentile(across[sel], 95) - np.percentile(across[sel], 5)  # noqa: E731
     if width(near_lo) > width(near_hi):
         axis, (lo, hi) = -axis, (-hi, -lo)
-    return ToolAxis2D(center, axis, float(hi - lo), center + hi * axis, center + lo * axis)
+    full_width = float(np.percentile(across, 97.5) - np.percentile(across, 2.5))
+    return ToolAxis2D(center, axis, float(hi - lo), center + hi * axis, center + lo * axis, full_width)
 
 
 def pixel_to_plane(cal: CameraCalibration, uv: np.ndarray, plane_z: float) -> np.ndarray:
@@ -154,6 +157,9 @@ def locate_tool(detection: Detection, cal: CameraCalibration, plane_z: float) ->
     handle = pixel_to_plane(cal, ax.handle_end, plane_z)
     tip = pixel_to_plane(cal, ax.tip_end, plane_z)
     center = pixel_to_plane(cal, ax.center, plane_z)
+    normal_px = np.array([-ax.direction[1], ax.direction[0]])
+    side_a = pixel_to_plane(cal, ax.center + 0.5 * ax.width * normal_px, plane_z)
+    side_b = pixel_to_plane(cal, ax.center - 0.5 * ax.width * normal_px, plane_z)
     d = handle - tip
     return ToolSighting(detection.label, detection.score, center, d / np.linalg.norm(d), float(np.linalg.norm(d)),
-                        handle, tip)
+                        handle, tip, float(np.linalg.norm(side_a - side_b)))

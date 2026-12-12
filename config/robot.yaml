@@ -117,6 +117,21 @@ tools:
     handle: 0.10                     # m the handle sticks out past the grasp point
     shaft: 0.08                      # m of shaft on the other side
 
+# Objects the robot may pick up when it FINDS them with the camera (perception/objects.py). Anything not
+# listed is refused (allow_unknown), and so is anything too heavy, too wide for the gripper, or out of reach.
+objects:
+  tray_z: 0.10               # m: height of the tray/holders objects rest on (MEASURE once the tray exists)
+  approach_tilt: -25         # deg below horizontal: this arm can't reach straight down onto a table
+  max_mass_g: 200            # servo torque budget at the handover poses (docs/hardware.md)
+  allow_unknown: false
+  catalog:
+    screwdriver: {grasp: handle, mass_g: 80, handle_fraction: 0.45, spellings: [screw driver, screwdrivers]}
+    pliers:      {grasp: handle, mass_g: 150, handle_fraction: 0.5, spellings: [plier, pair of pliers]}
+    allen key:   {grasp: handle, mass_g: 20, handle_fraction: 0.3, spellings: [allen wrench, hex key]}
+    airpods:     {grasp: present, mass_g: 50, query: earbuds case,
+                  spellings: [air pods, airpods case, airpod case, earbuds, earbuds case, ear buds]}
+    cup:         {grasp: present, mass_g: 30, spellings: [paper cup, plastic cup, empty cup]}
+
 handover:
   gap: 0.10                  # m between the handle's end and the palm when offering (> stop_distance)
   approach_speed: 0.05       # m/s into and out of the rack

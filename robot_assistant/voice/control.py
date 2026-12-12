@@ -21,17 +21,18 @@ def apply(command: Command, request_event, handover=None) -> str:
     if command.kind == "handover":
         if handover is None:
             return "no handover task running (start run_arm.py with --task handover)"
-        ok = handover.request(command.tool)
-        return f"handing over the {command.tool}" if ok else f"busy ({handover.phase}): not now"
+        handover.request(command.tool)
+        return handover.last_message
     request_event(EVENTS[command.kind])
     return command.kind
 
 
 class VoiceControl:
-    def __init__(self, tools: list[str], model: str = "base.en"):
+    def __init__(self, tools: list[str], model: str = "base.en", spellings: dict[str, list[str]] | None = None):
         from .speech import Transcriber
 
         self.tools = list(tools)
+        self.spellings = spellings or {}
         self.transcriber = Transcriber(model)  # loads the model now (seconds), not on the first command
         self.results: queue.Queue[tuple[str, Command | None, float]] = queue.Queue()
         self._busy = threading.Event()
@@ -53,7 +54,7 @@ class VoiceControl:
 
         try:
             text, took = self.transcriber.transcribe(record_utterance())
-            self.results.put((text, parse(text, self.tools), took))
+            self.results.put((text, parse(text, self.tools, self.spellings), took))
         except Exception as e:  # a microphone problem must not take the runner down
             self.results.put((f"(voice error: {e})", None, 0.0))
         finally:

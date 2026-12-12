@@ -36,16 +36,28 @@ def test_control_phrasings(said, kind):
 
 
 @pytest.mark.parametrize("said", [
-    "", "   ", "what time is it", "hand me the hammer", "hand me something", "the screwdriver",
+    "", "   ", "what time is it", "hand me something", "hand me it", "the screwdriver",
     "don't stop", "do not hand me the screwdriver", "stop the screwdriver", "let go", "release it",
-    "drop it", "go home", "uh", "hand me the",
+    "drop it", "go home", "uh", "hand me the", "hand me the big heavy red metal hammer",
 ])
 def test_rejects_anything_else_instead_of_guessing(said):
     assert parse(said, TOOLS) is None
 
 
-def test_two_known_tools_in_one_request_is_ambiguous():
+def test_two_objects_in_one_request_is_ambiguous():
     assert parse("hand me the screwdriver or the pliers", ["screwdriver", "pliers"]) is None
+    assert parse("hand me the airpods and the cup", ["airpods", "cup"]) is None
+
+
+@pytest.mark.parametrize("said, wanted", [
+    ("hand me the airpods", "airpods"), ("can you pass me my air pods", "airpods"),
+    ("give me the earbuds case please", "airpods"), ("I need the cup", "cup"), ("hand me the paper cup", "cup"),
+    ("hand me the hammer", "hammer"), ("could you give me the red mug", "red mug"),
+])
+def test_any_object_name_passes_through_and_known_ones_are_normalized(said, wanted):
+    """Open vocabulary: whatever is named goes to the camera; the catalog decides if it's allowed."""
+    spellings = {"airpods": ["air pods", "earbuds case"], "cup": ["paper cup"]}
+    assert parse(said, ["screwdriver", "airpods", "cup"], spellings) == Command("handover", wanted)
 
 
 def _tone(seconds, amplitude):
@@ -91,7 +103,7 @@ def test_voice_commands_drive_the_control_core_and_the_handover(real_cfg):
     core.request(RobotEvent.START)
     tick()
     assert core.state == RobotState.ACTIVE
-    assert apply(Command("handover", "screwdriver"), core.request, task) == "handing over the screwdriver"
+    assert apply(Command("handover", "screwdriver"), core.request, task).startswith("handing over the screwdriver")
     tick()
     assert task.phase == "to_rack"
     assert "busy" in apply(Command("handover", "screwdriver"), core.request, task)

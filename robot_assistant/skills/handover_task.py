@@ -6,7 +6,9 @@ robot states and the safety shield. While it holds a tool it reports `held_lengt
 checks the handle's end as well as the gripper.
 
 Phases:
-    idle         at home, gripper open, waiting for request(tool)
+    idle         at home, gripper open, waiting for request(name)
+    locating     (objects not in the rack) the camera looks for it on a background thread while the arm
+                 holds; then either a grasp plan (-> to_rack) or a refusal with the reason (-> idle)
     to_rack      joint move to the pre-grasp pose in front of the tool
     approach     straight line in to the grasp point (approach_speed), gripper open
     grasp        close the gripper; if it closes all the way, it missed the tool -> failed
@@ -25,6 +27,7 @@ stop zone is smaller than that), and the person reaches the last few centimeters
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 
 import numpy as np
@@ -102,10 +105,16 @@ class _Line:
 
 
 class HandoverTask:
-    def __init__(self, cfg: RobotConfig, chain: ArmChain, ik_iterations: int = 50):
-        if not cfg.tools:
-            raise ValueError("robot.yaml has no `tools` section: nothing to hand over")
+    def __init__(self, cfg: RobotConfig, chain: ArmChain, ik_iterations: int = 50, locator=None):
+        """locator: finds objects that aren't in the rack (perception/object_locator.VisionLocator, or
+        anything with locate(name) -> LocateResult). Without one, only rack tools can be handed over."""
+        if not cfg.tools and locator is None:
+            raise ValueError("robot.yaml has no `tools` and there's no camera locator: nothing to hand over")
         self.cfg, self.chain, self.ik_iterations = cfg, chain, ik_iterations
+        self.locator = locator
+        self.last_message = ""  # why the last request was refused, or what was found
+        self._located = None  # LocateResult from the background search
+        self._lock = threading.Lock()
         h = cfg.handover
         self.detector = GrabDetector(h.grab_load_threshold, h.grab_near, h.grab_hold_time)
         self.phase = "idle"
@@ -121,13 +130,36 @@ class HandoverTask:
 
     # ---- commands
 
-    def request(self, tool_name: str) -> bool:
-        """'Hand me the <tool>'. Accepted when idle (or after a failure)."""
-        if self.phase not in ("idle", "failed") or tool_name not in self.cfg.tools:
+    def request(self, name: str) -> bool:
+        """'Hand me the <name>'. Accepted when idle (or after a failure). A rack tool starts right away;
+        anything else is looked for with the camera (if there is a locator). False = refused now, with
+        the reason in last_message; a camera search reports its outcome later (events, last_message)."""
+        if self.phase not in ("idle", "failed"):
+            self.last_message = f"busy ({self.phase})"
             return False
-        self.tool = self.cfg.tools[tool_name]
-        self._goto("to_rack", self._last_now or 0.0)
+        if self.cfg.tools and name in self.cfg.tools:
+            self.tool = self.cfg.tools[name]
+            self.last_message = f"handing over the {name} from the rack"
+            self._goto("to_rack", self._last_now or 0.0)
+            return True
+        if self.locator is None:
+            self.last_message = f"there's no {name} in the rack, and no camera to look for one"
+            return False
+        self._located = None
+        self.last_message = f"looking for the {name}"
+        self._goto("locating", self._last_now or 0.0, name)
+        threading.Thread(target=self._search, args=(name,), daemon=True).start()
         return True
+
+    def _search(self, name: str) -> None:
+        try:
+            result = self.locator.locate(name)
+        except Exception as e:  # a camera or model problem must not take the control loop down
+            from ..perception.object_locator import LocateResult
+
+            result = LocateResult(False, f"couldn't look for the {name}: {e}")
+        with self._lock:
+            self._located = result
 
     def _goto(self, phase: str, now: float, why: str = "") -> None:
         self.events.append(f"{self.phase} -> {phase}" + (f" ({why})" if why else ""))
@@ -149,6 +181,18 @@ class HandoverTask:
 
         if self.phase == "idle":
             return self._joint_move(q_ref, self.cfg.home)
+        if self.phase == "locating":
+            with self._lock:
+                result = self._located
+            if result is None:
+                return None  # still looking: hold where it is
+            self.last_message = result.message
+            if not result.ok:
+                self._goto("idle", now, result.message)
+                return None
+            self.tool = result.tool
+            self._goto("to_rack", now, result.message)
+            return None
         if self.phase == "failed":
             return None  # hold where it is
 

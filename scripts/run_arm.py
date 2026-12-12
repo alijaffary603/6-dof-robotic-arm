@@ -119,6 +119,9 @@ def main() -> None:
     ap.add_argument("--viewer", action="store_true", help="3D viewer (sim only; macOS: run with mjpython)")
     ap.add_argument("--lunges", action="store_true", help="synthetic hand lunges at the arm now and then")
     ap.add_argument("--log", help="record every control tick to this .jsonl (replay: scripts/replay.py)")
+    ap.add_argument("--vision", action="store_true",
+                    help="handover: objects not in the rack are found with the camera (objects.catalog in "
+                         "robot.yaml; needs a located camera and pip install -e '.[vision]')")
     ap.add_argument("--voice", action="store_true",
                     help="push-to-talk: press v, then say e.g. 'hand me the screwdriver', 'stop', 'resume', "
                          "'cancel' (needs pip install -e '.[voice]')")
@@ -157,7 +160,17 @@ def main() -> None:
         elif args.task == "handover":
             from robot_assistant.skills.handover_task import HandoverTask
 
-            task = handover = HandoverTask(cfg, arm.chain)
+            locator = None
+            if args.vision:
+                from robot_assistant.perception.camera import CameraStream
+                from robot_assistant.perception.object_locator import VisionLocator
+
+                cam_cfg = cfg.cameras[args.camera]
+                vision_cam = stack.enter_context(CameraStream(cam_cfg.source, cam_cfg.width, cam_cfg.height))
+                locator = VisionLocator(cfg, frame_source=lambda: vision_cam.latest()[0], camera=args.camera)
+                print("vision: objects not in the rack will be looked for with the camera "
+                      f"({', '.join(e.name for e in cfg.objects.catalog)})")
+            task = handover = HandoverTask(cfg, arm.chain, locator=locator)
             tool_name = next(iter(cfg.tools))
             if args.arm == "sim" and args.hand == "synthetic":
                 from robot_assistant.sim.handover_world import HandoverWorld, SimPerson
@@ -211,7 +224,8 @@ def main() -> None:
             from robot_assistant.voice.control import VoiceControl
 
             print("loading the speech model...")
-            voice = VoiceControl(list(cfg.tools or {}))
+            names = list(cfg.tools or {}) + [e.name for e in cfg.objects.catalog]
+            voice = VoiceControl(names, spellings={e.name: list(e.spellings) for e in cfg.objects.catalog})
             print("voice: press v, then speak")
 
         viewer = None
@@ -242,8 +256,8 @@ def main() -> None:
                 if voice is not None and key == "v":
                     print(f"\n[{now - t0:6.2f} s] listening..." if voice.listen() else "\nalready listening")
                 if handover is not None and key == "t":
-                    print(f"\n[{now - t0:6.2f} s] hand me the {tool_name}: "
-                          + ("ok" if handover.request(tool_name) else f"busy ({handover.phase})"))
+                    handover.request(tool_name)
+                    print(f"\n[{now - t0:6.2f} s] hand me the {tool_name}: {handover.last_message}")
                 event = STATE_KEYS.get(key.lower())
             if event is not None:
                 if event == RobotEvent.ACKNOWLEDGE:
