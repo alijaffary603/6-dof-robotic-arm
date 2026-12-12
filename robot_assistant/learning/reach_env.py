@@ -10,8 +10,11 @@ Each episode:
 
 Action: a tool step in [-1, 1]^3 (x MAX_STEP m ahead of the tool), turned into joint targets by a small IK step.
 Reward (per tick): minus the TRUE tool's distance to the goal (normalized by 10 cm), +1 while within 1 cm,
-minus a small cost on jerky actions, minus 2 for every tick the robot spends in Fault. Episodes never end
+minus a small cost on jerky actions, minus 1 for every tick the shield had to refuse a move (the table, the reach
+limit, a joint limit, a person: not its ordinary speed cap), minus 2 for every tick in Fault. Episodes never end
 early, so a fault can't save the policy the rest of the episode's costs (the residual policy's reward bug).
+(Without the refusal cost, run 5 moved the tool in straight lines and leaned on the shield: ~10 refusals per
+episode, stuck wherever the table or a joint limit blocked the straight path.)
 """
 
 from __future__ import annotations
@@ -96,14 +99,21 @@ class ReachEnv(gym.Env):
         self.ticks += 1
         error = self.tool_error()
         faulted = self.core.state == RobotState.FAULT
+        refused = refusal(out)
         reward = -error / 0.10 + 1.0 * (error < SUCCESS) - 0.05 * float(np.sum((action - previous) ** 2)) \
-            - 2.0 * faulted
-        info = {"error": error, "success": error < SUCCESS, "faulted": faulted,
+            - 1.0 * refused - 2.0 * faulted
+        info = {"error": error, "success": error < SUCCESS, "faulted": faulted, "refused": refused,
                 "shield": bool(out.shield is not None and out.shield.intervened)}
         return self._obs(), float(reward), False, self.ticks >= EPISODE_TICKS, info
 
 
-def validate(policy, cfg: RobotConfig | None = None, n: int = 25) -> dict:
+def refusal(out) -> bool:
+    """The shield refused (part of) a move: the table, the reach limit, a joint limit or a person. Not its
+    ordinary speed caps (`speed`; `human_not_visible` is the blind crawl)."""
+    return bool(out.shield is not None and set(out.shield.reasons) - {"human_not_visible", "speed"})
+
+
+def validate(policy, cfg: RobotConfig | None = None, n: int = 60) -> dict:
     """The deterministic policy on the first n VALIDATION cases, nominal physics, both person modes: for picking a
     checkpoint during training. (The held-out cases are only for scripts/evaluate_reach.py, once.)"""
     env = ReachEnv(cfg, randomize=False)

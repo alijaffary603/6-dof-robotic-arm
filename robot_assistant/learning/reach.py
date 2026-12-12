@@ -38,7 +38,10 @@ from ..skills.handover import Proposal
 
 REACH_TRAIN_SEEDS = range(0, 900_000)
 REACH_VAL_SEEDS = range(900_000, 900_200)  # checkpoint selection during training: never the held-out set
-REACH_EVAL_SEEDS = range(2_000_000, 2_000_200)
+# Held-out cases. The first set was used twice (runs 3 and 5, docs/architecture.md) and is retired: later models are
+# evaluated on a fresh, untouched set. Both are refused by the training environment.
+REACH_RETIRED_EVAL_SEEDS = range(2_000_000, 2_000_200)
+REACH_EVAL_SEEDS = range(3_000_000, 3_000_200)
 
 # Where goals may be: in front of the robot, above the table, inside the shield's reach limit (0.45 m).
 WORK_BOX = ((0.10, 0.40), (-0.30, 0.30), (0.08, 0.40))  # m: x (toward the person), y (left), z (up)

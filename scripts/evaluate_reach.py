@@ -32,7 +32,7 @@ def run_case(args: tuple) -> dict:
     from robot_assistant.control import ControlCore, RobotEvent, RobotState
     from robot_assistant.learning.env import randomized_realism
     from robot_assistant.learning.reach import IKReach, LearnedReach, ReachCases
-    from robot_assistant.learning.reach_env import DT, EPISODE_TICKS, FAR_PERSON, SUCCESS
+    from robot_assistant.learning.reach_env import DT, EPISODE_TICKS, FAR_PERSON, SUCCESS, refusal
     from robot_assistant.safety import HumanObservation
     from robot_assistant.sim.realism import RealisticSimArm, Realism
 
@@ -70,7 +70,7 @@ def run_case(args: tuple) -> dict:
         out = tick()
         errors.append(float(np.linalg.norm(arm.chain.fk(arm.joint_positions())[:3, 3] - goal)))
         faulted |= core.state == RobotState.FAULT
-        shield += bool(out.shield is not None and set(out.shield.reasons) - {"human_not_visible", "speed"})
+        shield += refusal(out)
     e = np.array(errors)
     reach_time = float("nan")
     inside = np.nonzero(e < SUCCESS)[0]

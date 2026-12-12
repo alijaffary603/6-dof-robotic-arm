@@ -363,6 +363,30 @@ in view, 6% at full speed), where IK, moving in joint space, goes around. On lon
 than IK and runs out of time (12%). The 25 cases used to pick the checkpoint said 90%; 100 validation cases say 75%
 with nobody in view: too few to choose by.
 
+**Run 6: a cost for every tick the shield refuses a move (table, reach limit, joint limit, person; not its speed
+caps), validation on 60 cases, and a FRESH held-out set** (seeds from 3,000,000; the first set, used twice, is retired
+and refused by the training env too). Validation at 6M steps: 92.5% success, 0.38 cm median. Held-out, once:
+
+| 200 fresh held-out cases | IK, nobody in view | Learned, nobody in view | IK, person far | Learned, person far |
+|---|---|---|---|---|
+| Success | 93.5% | **86.5%** | 99.0% | 90.0% |
+| Final error, median / p95 | 0.46 / 1.42 cm | 0.40 / 51.7 cm | 0.37 / 0.70 cm | 0.39 / 54.2 cm |
+| Time to reach, median | 6.26 s | 5.44 s | 1.44 s | **2.43 s** |
+| Faults | 0 | 0 | 0 | 0 |
+| Ticks the shield refused a move | 0.09 | 13.1 | 0.17 | 15.7 |
+| Randomized physics: success | 93.5% | 86.5% | 99.0% | 90.0% |
+
+The same two criteria fail (success with nobody in view; time to reach at full speed); the others pass, and the
+policy file still drives the fake board to 0.49 cm. The refusal cost did not reduce refusals. The failure tail: 43 of
+47 failures end more than 10 cm away, most further than they started, and IK succeeds on 32 of those. 18 of the 43
+start with the arm reaching back over itself (the tool's azimuth more than 90 deg from the yaw); none of the 353
+successes do. Those starts are 4.2% of training cases, and the arm-plane frame, turned by the yaw, flips the error's
+sign for them, so the policy drives away. The other 25 are the blocked-path and time-out cases above.
+
+**Where step 1 stands:** the pipeline is proven in simulation (randomized physics, held-out cases, the same file
+through the real-hardware code path), and the learned policy is as accurate as IK when it arrives (0.4 cm median),
+but it fails about 1 case in 8 that IK gets right. Not yet run on the real arm.
+
 
 
 ## ROS 2: where it would and wouldn't help

@@ -6,8 +6,9 @@ import pytest
 from gymnasium.utils.env_checker import check_env
 
 from robot_assistant.control import RobotState
-from robot_assistant.learning.reach import (ARM_CLEARANCE, MAX_RADIUS, MIN_MOVE, REACH_EVAL_SEEDS, REACH_TRAIN_SEEDS,
-                                            REACH_VAL_SEEDS, WORK_BOX, IKReach, ReachCases)
+from robot_assistant.learning.reach import (ARM_CLEARANCE, MAX_RADIUS, MIN_MOVE, REACH_EVAL_SEEDS,
+                                            REACH_RETIRED_EVAL_SEEDS, REACH_TRAIN_SEEDS, REACH_VAL_SEEDS, WORK_BOX,
+                                            IKReach, ReachCases)
 from robot_assistant.learning.reach_env import ReachEnv
 
 
@@ -19,8 +20,10 @@ def test_held_out_cases_can_never_be_trained_on(real_cfg):
     assert not set(REACH_EVAL_SEEDS) & set(range(REACH_TRAIN_SEEDS.start, REACH_TRAIN_SEEDS.stop, 997))
     assert REACH_EVAL_SEEDS.start >= REACH_TRAIN_SEEDS.stop and REACH_EVAL_SEEDS.start >= REACH_VAL_SEEDS.stop
     assert REACH_VAL_SEEDS.start >= REACH_TRAIN_SEEDS.stop  # validation cases aren't trained on either
-    with pytest.raises(ValueError, match="not a training case"):
-        ReachEnv(real_cfg).reset(options={"case": REACH_EVAL_SEEDS.start})
+    assert not set(REACH_EVAL_SEEDS) & set(REACH_RETIRED_EVAL_SEEDS)
+    for held_out in (REACH_EVAL_SEEDS.start, REACH_RETIRED_EVAL_SEEDS.start):
+        with pytest.raises(ValueError, match="not a training case"):
+            ReachEnv(real_cfg).reset(options={"case": held_out})
 
 
 def test_cases_are_repeatable_and_inside_the_work_box(real_cfg):
