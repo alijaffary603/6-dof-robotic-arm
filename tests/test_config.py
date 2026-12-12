@@ -15,7 +15,7 @@ def test_default_config_loads(cfg):
 def test_real_arm_config_loads(real_cfg):
     assert real_cfg.joint_names == ["yaw", "shoulder", "elbow", "wrist_pitch", "wrist_roll"]
     assert real_cfg.home.shape == (5,)
-    assert real_cfg.cad is not None and real_cfg.gripper.joint == "gripper"
+    assert real_cfg.cad is not None and real_cfg.gripper.joint is None  # the new gripper's claw is fixed in the CAD
     assert all(j.servo is None for j in real_cfg.joints)  # not calibrated yet: no made-up numbers
 
 

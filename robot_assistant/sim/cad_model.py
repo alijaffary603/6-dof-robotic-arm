@@ -22,7 +22,7 @@ import numpy as np
 from ..config import PROJECT_ROOT, RobotConfig
 
 # The two grip pads in the CAD. The tool point is halfway between their centers.
-PAD_MESHES = ("GripPad_L_RevI", "GripPad_R_RevI")
+PAD_MESHES = ("Pincher_LH_Grip_Pad", "Pincher_RH_Grip_Pad")
 BASE_BODY = "base"
 
 

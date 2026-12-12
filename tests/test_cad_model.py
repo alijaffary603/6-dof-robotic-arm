@@ -58,6 +58,8 @@ def test_tool_point_is_between_the_grip_pads(arm):
 
 
 def test_gripper_opens_and_closes(arm):
+    if arm.fixed_claw:
+        pytest.skip("the CAD claw has no joint (mates fixed): no pads move; tests/test_fixed_claw.py covers it")
     m, d = arm.model, arm.data
     pads = [i for i in range(m.ngeom) if m.geom_dataid[i] in [m.mesh(n).id for n in PAD_MESHES]]
     gaps = {}
@@ -72,6 +74,8 @@ def test_gripper_opens_and_closes(arm):
 
 def test_reset_starts_with_the_gear_train_consistent(arm):
     """Coupled finger joints are set with the gripper at reset, so nothing jumps on the first step."""
+    if arm.fixed_claw:
+        pytest.skip("the CAD claw has no joint (mates fixed): no gear train to keep consistent")
     arm.reset(gripper=0.3)
     before = arm.data.qpos.copy()
     arm.advance(arm.model.opt.timestep)

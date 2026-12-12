@@ -39,14 +39,14 @@ arm:
       axis: [0, -1, 0]
       limits: [-88, 88]
     - name: wrist_roll
-      origin: [0, 0.0119, 0]
+      origin: [0.012683, -0.0007, 0]
       axis: [0, 0, 1]
       limits: [-180, 180]
-  tool_offset: [0, -0.026, 0.214991]   # last joint -> midpoint between the grip pads
+  tool_offset: [0.000051, 0.006999, 0.172049]   # last joint -> midpoint between the grip pads
   # END GENERATED
 
   # Ready pose: upper arm leaning back, forearm reaching forward over it, gripper level and
-  # pointing at the person. Tool at about (0.22, -0.01, 0.25) m.
+  # pointing at the person. Tool at about (0.18, 0.01, 0.24) m.
   home: [0, 70, -125, -35, 0]
 
   # Cap on how fast any single joint may turn (deg/s). The ST3215 can do ~270 deg/s unloaded.
@@ -56,9 +56,13 @@ arm:
   # servos are powered and measured. Until then the legacy RealArm driver refuses to start.
 
 gripper:
-  joint: gripper                                    # CAD joint: the gripper servo's drive-gear angle
-  servo: {channel: 6, open: -23.1, closed: 33.49}   # gripper angles in degrees (CAD joint limits)
-  max_opening: 0.055                                # m between the pads when fully open (CAD)
+  # The new gripper (2026-12-12 CAD) has its claw mates fixed, so the CAD claw has no joint: null makes the sim
+  # track its opening as a number (hardware/sim_arm.py). When the claw moves in the CAD, re-export and name its joint.
+  joint: null
+  servo: {channel: 6, open: -23.1, closed: 33.49}   # the OLD gripper's CAD angles (legacy RealArm only); unused now
+  # m between the pads when fully open. The new claw's real maximum is NOT measured yet: the CAD shows it at
+  # 36.8 mm (STL export) and 72.9 mm (STEP). Kept at the old 55 mm until someone measures it.
+  max_opening: 0.055
 
 # Physics settings for MuJoCo (do not affect the real arm). These override the CAD file's
 # actuator settings, so re-exporting from SolidWorks can't silently change them.

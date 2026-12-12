@@ -89,11 +89,10 @@ def test_gripper_keys_open_and_close_it(real_cfg):
     rig.press("c")
     rig.run(1.0)
     assert rig.log[-1][0].gripper == 0.0
-    closed = rig.arm.data.qpos[rig.arm._grip_qpos].copy()
+    closed = rig.arm.gripper_opening()
     rig.press("o")
     rig.run(1.0)
-    opened = rig.arm.data.qpos[rig.arm._grip_qpos].copy()
-    assert not np.allclose(closed, opened, atol=0.1)
+    assert rig.arm.gripper_opening() > closed + 0.5
 
 
 def test_keys_do_nothing_until_the_task_is_started(real_cfg):

@@ -6,7 +6,7 @@ import sys
 import pytest
 
 from robot_assistant import _core
-from robot_assistant.config import PROJECT_ROOT
+from robot_assistant.config import PROJECT_ROOT, load_config
 
 needs_fake_board = pytest.mark.skipif(not hasattr(_core, "FakeBoard"), reason="FakeBoard needs a POSIX pseudo-terminal")
 
@@ -51,7 +51,9 @@ def test_keyboard_mode_sees_every_key_press():
     targets = re.findall(r"target \(([-\d.]+), ([-\d.]+), ([-\d.]+)\)", out)
     assert targets, out[-500:]
     x_final = float(targets[-1][0])
-    assert x_final == pytest.approx(0.27, abs=0.006)  # home tool x 0.227 + four 1 cm presses
+    cfg = load_config()
+    home_x = cfg.chain().fk(cfg.home)[0, 3]
+    assert x_final == pytest.approx(home_x + 0.04, abs=0.006)  # the home tool x + four 1 cm presses
 
 
 @needs_fake_board

@@ -1,144 +1,141 @@
-﻿<!-- Robotic arm (5 DOF + parallel gripper) exported from SolidWorks Robotic_Arm_Full_Assembly.
-     Joint zero = straight-up pose; the model opens in the saved CAD pose. Masses are estimates (PLA ~650 kg/m3, servo 55 g): weigh real parts and edit. -->
+<!-- Robotic arm (5 DOF + gripper with a FIXED claw) from the SolidWorks assembly Assem2 (STEP AP214,
+     2026-12-12). The base, turntable joint, upper arm and forearm are the 2026-12-07 export; the base
+     plate, the wrist (Arm3 v1, servo bridge, wrist-roll servo) and the gripper are placed from the STEP
+     through unchanged parts. The claw's mates were fixed, so it has no joint: the sim tracks its
+     opening as a number. Joint zero = straight-up pose; the model opens in the saved CAD pose.
+     Masses are estimates (PLA ~650 kg/m3, servo 55 g, M4 pins steel): weigh real parts and edit. -->
 <mujoco model="robotic_arm">
-  <compiler angle="degree" meshdir="meshes" autolimits="true"/>
-  <option timestep="0.002" integrator="implicitfast"/>
-  <visual><global offwidth="1920" offheight="1080"/><headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3"/></visual>
+  <compiler angle="degree" meshdir="meshes" autolimits="true" />
+  <option timestep="0.002" integrator="implicitfast" />
+  <visual>
+    <global offwidth="1920" offheight="1080" />
+    <headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3" />
+  </visual>
   <default>
-    <default class="arm"><joint damping="1" armature="0.01" frictionloss="0.02"/><position kp="20" forcerange="-1.9 1.9"/></default>
-    <default class="grip"><joint damping="0.05" armature="0.0005"/><position kp="5" forcerange="-1.9 1.9"/></default>
-    <default class="printed"><geom type="mesh" contype="0" conaffinity="0" mass="0" rgba="0.85 0.85 0.85 1"/></default>
-    <default class="servo"><geom type="mesh" contype="0" conaffinity="0" mass="0" rgba="0.12 0.12 0.12 1"/></default>
-    <default class="metal"><geom type="mesh" contype="0" conaffinity="0" mass="0" rgba="0.6 0.6 0.65 1"/></default>
-    <default class="pad"><geom type="mesh" mass="0" rgba="0.95 0.45 0.1 1" condim="4" friction="1.5 0.02 0.001"/></default>
+    <default class="arm">
+      <joint damping="1" armature="0.01" frictionloss="0.02" />
+      <position kp="20" forcerange="-1.9 1.9" />
+    </default>
+    <default class="grip">
+      <joint damping="0.05" armature="0.0005" />
+      <position kp="5" forcerange="-1.9 1.9" />
+    </default>
+    <default class="printed">
+      <geom type="mesh" contype="0" conaffinity="0" mass="0" rgba="0.85 0.85 0.85 1" />
+    </default>
+    <default class="servo">
+      <geom type="mesh" contype="0" conaffinity="0" mass="0" rgba="0.12 0.12 0.12 1" />
+    </default>
+    <default class="metal">
+      <geom type="mesh" contype="0" conaffinity="0" mass="0" rgba="0.6 0.6 0.65 1" />
+    </default>
+    <default class="pad">
+      <geom type="mesh" mass="0" rgba="0.95 0.45 0.1 1" condim="4" friction="1.5 0.02 0.001" />
+    </default>
   </default>
   <asset>
-    <texture type="skybox" builtin="gradient" rgb1="0.4 0.6 0.8" rgb2="0 0 0" width="512" height="512"/>
-    <texture name="grid" type="2d" builtin="checker" rgb1="0.25 0.27 0.3" rgb2="0.3 0.32 0.35" width="512" height="512" mark="edge" markrgb="0.5 0.5 0.5"/>
-    <material name="grid" texture="grid" texrepeat="8 8" reflectance="0.1"/>
-    <mesh name="Arm1_v1" file="Arm1_v1.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="Arm2" file="Arm2.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="Arm3" file="Arm3.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="Base" file="Base.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="Base_Plate" file="Base_Plate.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="Bolt_M4x12_B_RevI" file="Bolt_M4x12_B_RevI.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="Bolt_M4x14_D_RevI" file="Bolt_M4x14_D_RevI.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="Bolt_M4x14_Idler_RevI" file="Bolt_M4x14_Idler_RevI.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="Bolt_M4x16_C_RevI" file="Bolt_M4x16_C_RevI.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="Chassis_ArmBoss_RevI" file="Chassis_ArmBoss_RevI.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="DriveGear_L_M1p5_16T_RevI" file="DriveGear_L_M1p5_16T_RevI.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="Finger_L_RevI" file="Finger_L_RevI.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="Finger_R_RevI" file="Finger_R_RevI.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="GripPad_L_RevI" file="GripPad_L_RevI.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="GripPad_R_RevI" file="GripPad_R_RevI.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="IdlerGear_R_M1p5_16T_RevI" file="IdlerGear_R_M1p5_16T_RevI.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="Link_30mm_RevI" file="Link_30mm_RevI.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="Servo2_Holder" file="Servo2_Holder.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="Standoff_M4x14_RevI" file="Standoff_M4x14_RevI.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="STS3215_Servo_RevI" file="STS3215_Servo_RevI.stl" scale="0.001 0.001 0.001"/>
-    <mesh name="TopPlate_RevI" file="TopPlate_RevI.stl" scale="0.001 0.001 0.001"/>
+    <texture type="skybox" builtin="gradient" rgb1="0.4 0.6 0.8" rgb2="0 0 0" width="512" height="512" />
+    <texture name="grid" type="2d" builtin="checker" rgb1="0.25 0.27 0.3" rgb2="0.3 0.32 0.35" width="512" height="512" mark="edge" markrgb="0.5 0.5 0.5" />
+    <material name="grid" texture="grid" texrepeat="8 8" reflectance="0.1" />
+    <mesh name="Arm1_v1" file="Arm1_v1.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Arm2" file="Arm2.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Base" file="Base.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Servo2_Holder" file="Servo2_Holder.stl" scale="0.001 0.001 0.001" />
+    <mesh name="STS3215_Servo_RevI" file="STS3215_Servo_RevI.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Pincher_LH_Geared_Crank" file="Pincher_LH_Geared_Crank.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Pincher_RH_Geared_Crank" file="Pincher_RH_Geared_Crank.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Pincher_LH_Tie_Link" file="Pincher_LH_Tie_Link.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Pincher_RH_Tie_Link" file="Pincher_RH_Tie_Link.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Pincher_LH_Jaw" file="Pincher_LH_Jaw.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Pincher_RH_Jaw" file="Pincher_RH_Jaw.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Pincher_LH_Grip_Pad" file="Pincher_LH_Grip_Pad.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Pincher_RH_Grip_Pad" file="Pincher_RH_Grip_Pad.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Pincher_M4_Crank_Pivot_1" file="Pincher_M4_Crank_Pivot_1.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Pincher_M4_Crank_Pivot_2" file="Pincher_M4_Crank_Pivot_2.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Pincher_M4_Link_Pivot_1" file="Pincher_M4_Link_Pivot_1.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Pincher_M4_Link_Pivot_2" file="Pincher_M4_Link_Pivot_2.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Pincher_Servo_Horn_Adapter" file="Pincher_Servo_Horn_Adapter.stl" scale="0.001 0.001 0.001" />
+    <mesh name="STS3215_horn_gripper" file="STS3215_horn_gripper.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Arm3_v1" file="Arm3_v1.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Arm3_Servo_bridge" file="Arm3_Servo_bridge.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Base_Plate_v2" file="Base_Plate_v2.stl" scale="0.001 0.001 0.001" />
+    <mesh name="STS3215_body" file="STS3215_body.stl" scale="0.001 0.001 0.001" />
+    <mesh name="STS3215_horn" file="STS3215_horn.stl" scale="0.001 0.001 0.001" />
+    <mesh name="STS3215_cap" file="STS3215_cap.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Pincher_Gripper_Base" file="Pincher_Gripper_Base.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Pincher_M4_Link_Anchor" file="Pincher_M4_Link_Anchor.stl" scale="0.001 0.001 0.001" />
+    <mesh name="Pincher_M4_Idler_Shoulder" file="Pincher_M4_Idler_Shoulder.stl" scale="0.001 0.001 0.001" />
   </asset>
   <worldbody>
-    <light pos="0 0 1.5" dir="0 0 -1" directional="true"/>
-    <geom name="floor" type="plane" size="1 1 0.05" material="grid"/>
+    <light pos="0 0 1.5" dir="0 0 -1" directional="true" />
+    <geom name="floor" type="plane" size="1 1 0.05" material="grid" />
     <body name="base" pos="0 0 0.0075">
-      <inertial pos="0 -0.002063 0.014145" mass="0.460653" fullinertia="8.8621e-4 8.7854e-4 1.5983e-3 -1.423e-13 3.2146e-12 7.111e-6"/>
-      <geom class="printed" mesh="Base" pos="0 0 0" xyaxes="0 1 0 0 0 1"/>
-      <geom class="servo" mesh="STS3215_Servo_RevI" pos="0 -0.0125 0.0213" xyaxes="0 1 0 -1 0 0"/>
+      <inertial pos="0 -0.002063 0.014145" mass="0.460653" fullinertia="8.8621e-4 8.7854e-4 1.5983e-3 -1.423e-13 3.2146e-12 7.111e-6" />
+      <geom class="printed" mesh="Base" pos="0 0 0" xyaxes="0 1 0 0 0 1" />
+      <geom class="servo" mesh="STS3215_Servo_RevI" pos="0 -0.0125 0.0213" xyaxes="0 1 0 -1 0 0" />
       <body name="turntable" pos="0 0 0.04" childclass="arm">
-        <inertial pos="-0.000231 0.005567 0.014325" mass="0.172144" fullinertia="1.8653e-4 1.688e-4 2.8225e-4 6.4106e-7 5.6397e-7 -1.5483e-5"/>
-        <joint name="yaw" axis="0 0 1" range="-180 180" ref="2.754052"/>
-        <geom class="printed" mesh="Servo2_Holder" pos="0.010719 -0.014702 0.045" xyaxes="-0.048049 0.998845 0 0 0 1"/>
-        <geom class="printed" mesh="Base_Plate" pos="0 0 0" xyaxes="-0.048049 0.998845 0 0 0 1"/>
-        <geom class="servo" mesh="STS3215_Servo_RevI" pos="-0.000629 0.013085 0.0324" xyaxes="0.048049 -0.998845 0 0 0 -1"/>
+        <inertial pos="-0.000248 0.005989 0.014972" mass="0.164131" fullinertia="0.00016618 0.00014842 0.00024487 9.7819e-07 6.7239e-07 -1.5192e-05" />
+        <joint name="yaw" axis="0 0 1" range="-180 180" ref="2.754052" />
+        <geom class="printed" mesh="Servo2_Holder" pos="0.010719 -0.014702 0.045" xyaxes="-0.048049 0.998845 0 0 0 1" />
+        <geom class="printed" mesh="Base_Plate_v2" pos="0 0 0" xyaxes="-0.048049 0.998845 0 0 0 1" />
+        <geom class="servo" mesh="STS3215_Servo_RevI" pos="-0.000629 0.013085 0.0324" xyaxes="0.048049 -0.998845 0 0 0 -1" />
         <body name="upper_arm" pos="0.021946 0.001656 0.0324" childclass="arm">
-          <inertial pos="-0.024113 0.057262 0.08038" mass="0.15627" fullinertia="3.742e-4 2.3939e-4 1.9112e-4 5.6945e-6 7.0668e-6 -1.6474e-4"/>
-          <joint name="shoulder" axis="0.998845 0.048049 0" range="-33 88" ref="-33"/>
-          <geom class="servo" mesh="STS3215_Servo_RevI" pos="-0.025548 0.090914 0.110143" xyaxes="-0.040297 0.837702 -0.544639 -0.026169 0.54401 0.838671"/>
-          <geom class="printed" mesh="Arm1_v1" pos="-0.045258 0.028223 0.069708" xyaxes="-0.040297 0.837702 -0.544639 -0.026169 0.54401 0.838671"/>
+          <inertial pos="-0.024113 0.057262 0.08038" mass="0.15627" fullinertia="3.742e-4 2.3939e-4 1.9112e-4 5.6945e-6 7.0668e-6 -1.6474e-4" />
+          <joint name="shoulder" axis="0.998845 0.048049 0" range="-33 88" ref="-33" />
+          <geom class="servo" mesh="STS3215_Servo_RevI" pos="-0.025548 0.090914 0.110143" xyaxes="-0.040297 0.837702 -0.544639 -0.026169 0.54401 0.838671" />
+          <geom class="printed" mesh="Arm1_v1" pos="-0.045258 0.028223 0.069708" xyaxes="-0.040297 0.837702 -0.544639 -0.026169 0.54401 0.838671" />
           <body name="forearm" pos="0.003649 0.102814 0.103335" childclass="arm">
-            <inertial pos="-0.031486 0.042612 0.09495" mass="0.154937" fullinertia="3.6421e-4 3.1701e-4 9.6333e-5 2.7738e-6 7.3951e-6 -1.3164e-4"/>
-            <joint name="elbow" axis="0.998845 0.048049 0" range="-150 8" ref="8"/>
-            <geom class="servo" mesh="STS3215_Servo_RevI" pos="-0.032645 0.062902 0.138457" xyaxes="-0.020306 0.42213 0.906308 -0.043547 0.905261 -0.422618"/>
-            <geom class="printed" mesh="Arm2" pos="-0.013971 0.043081 0.12306" xyaxes="-0.043547 0.905261 -0.422618 -0.020306 0.42213 0.906308"/>
+            <inertial pos="-0.031486 0.042612 0.09495" mass="0.154937" fullinertia="3.6421e-4 3.1701e-4 9.6333e-5 2.7738e-6 7.3951e-6 -1.3164e-4" />
+            <joint name="elbow" axis="0.998845 0.048049 0" range="-150 8" ref="8" />
+            <geom class="servo" mesh="STS3215_Servo_RevI" pos="-0.032645 0.062902 0.138457" xyaxes="-0.020306 0.42213 0.906308 -0.043547 0.905261 -0.422618" />
+            <geom class="printed" mesh="Arm2" pos="-0.013971 0.043081 0.12306" xyaxes="-0.043547 0.905261 -0.422618 -0.020306 0.42213 0.906308" />
             <body name="wrist" pos="-0.006729 0.069437 0.149785" childclass="arm">
-              <inertial pos="-0.024399 -0.047491 0.023572" mass="0.093412" fullinertia="4.076e-5 3.2382e-5 4.8165e-5 1.4447e-6 -1.0531e-6 1.0905e-5"/>
-              <joint name="wrist_pitch" axis="0.998845 0.048049 0" range="-88 88" ref="88"/>
-              <geom class="servo" mesh="STS3215_Servo_RevI" pos="-0.023898 -0.056813 0.028329" xyaxes="-0.998845 -0.048049 0 0.021814 -0.453466 -0.891007"/>
-              <geom class="printed" mesh="Arm3" pos="-0.050142 -0.002412 0" xyaxes="-0.021814 0.453466 0.891007 0.042812 -0.889977 0.45399"/>
-              <body name="gripper" pos="-0.039795 0.013496 -0.007843" childclass="arm">
-                <inertial pos="-0.003213 -0.123156 0.053857" mass="0.103801" fullinertia="5.3788e-5 4.9233e-5 5.4033e-5 3.2305e-6 6.4963e-6 -5.3491e-6"/>
-                <joint name="wrist_roll" axis="0.042812 -0.889977 0.45399" range="-180 180" ref="-107.295204"/>
-                <geom class="printed" mesh="Chassis_ArmBoss_RevI" pos="0.001793 -0.136269 0.052251" xyaxes="0.960168 -0.088937 -0.264892 0.042812 -0.889977 0.45399"/>
-                <geom class="printed" mesh="TopPlate_RevI" pos="0.001793 -0.136269 0.052251" xyaxes="0.960168 -0.088937 -0.264892 0.042812 -0.889977 0.45399"/>
-                <geom class="servo" mesh="STS3215_Servo_RevI" pos="-0.00557 -0.116474 0.064217" xyaxes="0.042812 -0.889977 0.45399 -0.960168 0.088937 0.264892"/>
-                <geom class="metal" mesh="Standoff_M4x14_RevI" pos="-0.026587 -0.122566 0.054258" xyaxes="0.960168 -0.088937 -0.264892 0.042812 -0.889977 0.45399"/>
-                <geom class="metal" mesh="Bolt_M4x14_Idler_RevI" pos="0.013315 -0.137337 0.049072" xyaxes="0.960168 -0.088937 -0.264892 0.042812 -0.889977 0.45399"/>
-                <geom class="metal" mesh="Bolt_M4x12_B_RevI" pos="-0.023171 -0.133957 0.059138" xyaxes="0.960168 -0.088937 -0.264892 0.042812 -0.889977 0.45399"/>
-                <geom class="metal" mesh="Bolt_M4x12_B_RevI" pos="0.026757 -0.138582 0.045364" xyaxes="0.960168 -0.088937 -0.264892 0.042812 -0.889977 0.45399"/>
-                <geom class="metal" mesh="Standoff_M4x14_RevI" pos="0.029103 -0.127724 0.038894" xyaxes="0.960168 -0.088937 -0.264892 0.042812 -0.889977 0.45399"/>
-                <geom class="metal" mesh="Standoff_M4x14_RevI" pos="0.002371 -0.148284 0.05838" xyaxes="0.960168 -0.088937 -0.264892 0.042812 -0.889977 0.45399"/>
-                <body name="drive_gear" pos="-0.009729 -0.135202 0.05543" childclass="grip">
-                  <inertial pos="-0.003057 -0.006894 -0.001374" mass="0.001596" fullinertia="1.98e-7 1.1532e-7 1.9187e-7 -3.042e-8 3.3827e-8 8.3698e-8"/>
-                  <joint name="gripper" axis="0.276124 0.447248 0.85072" range="-23.1 33.49"/>
-                  <geom class="printed" mesh="DriveGear_L_M1p5_16T_RevI" pos="0 0 0" xyaxes="0.916905 -0.387964 -0.093643 -0.288167 -0.805887 0.51721"/>
-                  <body name="finger_left" pos="-0.008644 -0.024176 0.015516" childclass="grip">
-                    <inertial pos="-0.008466 -0.008272 -0.003359" mass="0.009844" fullinertia="2.3174e-6 1.1204e-6 2.2455e-6 -4.6516e-9 -8.1879e-8 6.8029e-7"/>
-                    <joint name="finger_left_pin" axis="0.276124 0.447248 0.85072"/>
-                    <geom class="printed" mesh="Finger_L_RevI" pos="-0.000001 -0.000001 0.000001" xyaxes="0.960168 -0.088937 -0.264892 0.042812 -0.889977 0.45399"/>
-                    <geom class="metal" mesh="Bolt_M4x16_C_RevI" pos="-0.000001 -0.000001 0.000001" xyaxes="0.960168 -0.088937 -0.264892 0.042812 -0.889977 0.45399"/>
-                    <geom class="metal" mesh="Bolt_M4x14_D_RevI" pos="-0.013443 0.001244 0.003709" xyaxes="0.960168 -0.088937 -0.264892 0.042812 -0.889977 0.45399"/>
-                    <geom class="pad" mesh="GripPad_L_RevI" pos="-0.000001 -0.000001 0.000001" xyaxes="0.960168 -0.088937 -0.264892 0.042812 -0.889977 0.45399"/>
-                  </body>
-                </body>
-                <body name="link_left" pos="-0.023171 -0.133957 0.059138" childclass="grip">
-                  <inertial pos="-0.008326 -0.018573 -0.004577" mass="0.000689" fullinertia="6.437e-8 2.8004e-8 5.4267e-8 -1.4702e-8 1.0336e-8 2.8113e-8"/>
-                  <joint name="link_left_pin" axis="0.276124 0.447248 0.85072"/>
-                  <geom class="printed" mesh="Link_30mm_RevI" pos="0 0 0" xyaxes="0.916905 -0.387964 -0.093643 -0.288167 -0.805887 0.51721"/>
-                </body>
-                <body name="idler_gear" pos="0.013315 -0.137337 0.049072" childclass="grip">
-                  <inertial pos="0.000702 -0.007682 -0.002654" mass="0.001501" fullinertia="1.8223e-7 9.1587e-8 2.1218e-7 5.4715e-8 -9.6897e-9 6.0791e-8"/>
-                  <joint name="idler_gear_pin" axis="0.276124 0.447248 0.85072"/>
-                  <geom class="printed" mesh="IdlerGear_R_M1p5_16T_RevI" pos="0 0 0" xyaxes="0.88762 0.220817 -0.404191 0.368627 -0.866723 0.336013"/>
-                  <body name="finger_right" pos="0.011058 -0.026001 0.01008" childclass="grip">
-                    <inertial pos="0.004022 -0.009429 -0.006804" mass="0.009844" fullinertia="2.4537e-6 1.0945e-6 2.1351e-6 1.2899e-7 9.9403e-8 6.2315e-7"/>
-                    <joint name="finger_right_pin" axis="0.276124 0.447248 0.85072"/>
-                    <geom class="metal" mesh="Bolt_M4x14_D_RevI" pos="0.013443 -0.001246 -0.003708" xyaxes="0.960168 -0.088937 -0.264892 0.042812 -0.889977 0.45399"/>
-                    <geom class="pad" mesh="GripPad_R_RevI" pos="0.000001 -0.000001 0" xyaxes="0.960168 -0.088937 -0.264892 0.042812 -0.889977 0.45399"/>
-                    <geom class="printed" mesh="Finger_R_RevI" pos="0.000001 -0.000001 0" xyaxes="0.960168 -0.088937 -0.264892 0.042812 -0.889977 0.45399"/>
-                    <geom class="metal" mesh="Bolt_M4x16_C_RevI" pos="0.000001 -0.000001 0" xyaxes="0.960168 -0.088937 -0.264892 0.042812 -0.889977 0.45399"/>
-                  </body>
-                </body>
-                <body name="link_right" pos="0.026757 -0.138582 0.045364" childclass="grip">
-                  <inertial pos="0.001526 -0.019486 -0.007295" mass="0.000689" fullinertia="6.0944e-8 2.1407e-8 6.429e-8 2.1067e-8 -7.3568e-9 1.9971e-8"/>
-                  <joint name="link_right_pin" axis="0.276124 0.447248 0.85072"/>
-                  <geom class="printed" mesh="Link_30mm_RevI" pos="0 0 0" xyaxes="0.88762 0.220817 -0.404191 0.368627 -0.866723 0.336013"/>
-                </body>
+              <inertial pos="-0.02514 -0.028 0.042095" mass="0.097439" fullinertia="4.6407e-05 3.7571e-05 3.2598e-05 4.0014e-07 -3.1804e-07 7.4743e-06" />
+              <joint name="wrist_pitch" axis="0.998845 0.048049 0" range="-88 88" ref="56.736838" />
+              <geom class="printed" mesh="Arm3_v1" pos="-0.049849 -0.002261 -0.000063" xyaxes="-0.040864 0.849491 0.526019 0.025275 -0.525411 0.850473" />
+              <geom class="printed" mesh="Arm3_Servo_bridge" pos="-0.03596 -0.057879 0.054526" xyaxes="0.998845 0.048049 0 0.025275 -0.525411 0.850473" />
+              <geom class="servo" mesh="STS3215_cap" pos="-0.024991 -0.031998 0.050082" xyaxes="-0.040864 0.849491 0.526019 -0.998845 -0.048049 0" />
+              <geom class="servo" mesh="STS3215_body" pos="-0.024991 -0.031998 0.050082" xyaxes="-0.040864 0.849491 0.526019 -0.998845 -0.048049 0" />
+              <body name="gripper" pos="-0.025103 -0.029681 0.070095" childclass="arm">
+                <inertial pos="0.005373 -0.032798 0.013526" mass="0.102538" fullinertia="6.8888e-05 7.4224e-05 5.0967e-05 8.3581e-08 3.3251e-06 -5.1477e-06" />
+                <joint name="wrist_roll" axis="0.025275 -0.525411 0.850473" range="-180 180" ref="-77.785094" />
+                <geom class="metal" mesh="Pincher_M4_Idler_Shoulder" pos="-0.015309 -0.004011 0.027607" xyaxes="0.967595 0.226667 0.111277 0.025275 -0.525411 0.850473" />
+                <geom class="metal" mesh="Pincher_M4_Link_Anchor" pos="0.01864 0.000169 0.037529" xyaxes="0.967595 0.226667 0.111277 0.025275 -0.525411 0.850473" />
+                <geom class="metal" mesh="Pincher_M4_Link_Anchor" pos="-0.024324 -0.009842 0.032504" xyaxes="0.967595 0.226667 0.111277 0.025275 -0.525411 0.850473" />
+                <geom class="printed" mesh="Pincher_Gripper_Base" pos="-0.009127 -0.067303 -0.032019" xyaxes="0.967595 0.226667 0.111277 0.025275 -0.525411 0.850473" />
+                <geom class="servo" mesh="STS3215_cap" pos="0.008921 -0.039479 0.005093" xyaxes="0.967595 0.226667 0.111277 -0.025275 0.525411 -0.850473" />
+                <geom class="servo" mesh="STS3215_body" pos="0.008921 -0.039479 0.005093" xyaxes="0.967595 0.226667 0.111277 -0.025275 0.525411 -0.850473" />
+                <geom class="servo" mesh="STS3215_horn" pos="0.000111 -0.002317 -0.020013" xyaxes="-0.040864 0.849491 0.526019 -0.998845 -0.048049 0" />
+                <geom class="printed" mesh="Pincher_LH_Geared_Crank" pos="-1.003231 1.35354 -0.150993" xyaxes="0.967597 0.226661 0.111269 0.025278 -0.525409 0.850474" />
+                <geom class="printed" mesh="Pincher_RH_Geared_Crank" pos="-1.003231 1.35354 -0.150993" xyaxes="0.967597 0.226661 0.111269 0.025278 -0.525409 0.850474" />
+                <geom class="printed" mesh="Pincher_LH_Tie_Link" pos="-1.003231 1.35354 -0.150993" xyaxes="0.967597 0.226661 0.111269 0.025278 -0.525409 0.850474" />
+                <geom class="printed" mesh="Pincher_RH_Tie_Link" pos="-1.003231 1.35354 -0.150993" xyaxes="0.967597 0.226661 0.111269 0.025278 -0.525409 0.850474" />
+                <geom class="printed" mesh="Pincher_LH_Jaw" pos="-1.003231 1.35354 -0.150993" xyaxes="0.967597 0.226661 0.111269 0.025278 -0.525409 0.850474" />
+                <geom class="printed" mesh="Pincher_RH_Jaw" pos="-1.003231 1.35354 -0.150993" xyaxes="0.967597 0.226661 0.111269 0.025278 -0.525409 0.850474" />
+                <geom class="pad" mesh="Pincher_LH_Grip_Pad" pos="-1.003231 1.35354 -0.150993" xyaxes="0.967597 0.226661 0.111269 0.025278 -0.525409 0.850474" />
+                <geom class="pad" mesh="Pincher_RH_Grip_Pad" pos="-1.003231 1.35354 -0.150993" xyaxes="0.967597 0.226661 0.111269 0.025278 -0.525409 0.850474" />
+                <geom class="metal" mesh="Pincher_M4_Crank_Pivot_1" pos="-1.003231 1.35354 -0.150993" xyaxes="0.967597 0.226661 0.111269 0.025278 -0.525409 0.850474" />
+                <geom class="metal" mesh="Pincher_M4_Crank_Pivot_2" pos="-1.003231 1.35354 -0.150993" xyaxes="0.967597 0.226661 0.111269 0.025278 -0.525409 0.850474" />
+                <geom class="metal" mesh="Pincher_M4_Link_Pivot_1" pos="-1.003231 1.35354 -0.150993" xyaxes="0.967597 0.226661 0.111269 0.025278 -0.525409 0.850474" />
+                <geom class="metal" mesh="Pincher_M4_Link_Pivot_2" pos="-1.003231 1.35354 -0.150993" xyaxes="0.967597 0.226661 0.111269 0.025278 -0.525409 0.850474" />
+                <geom class="printed" mesh="Pincher_Servo_Horn_Adapter" pos="-1.003231 1.35354 -0.150993" xyaxes="0.967597 0.226661 0.111269 0.025278 -0.525409 0.850474" />
+                <geom class="servo" mesh="STS3215_horn_gripper" pos="-1.003231 1.35354 -0.150993" xyaxes="0.967597 0.226661 0.111269 0.025278 -0.525409 0.850474" />
               </body>
             </body>
           </body>
         </body>
       </body>
     </body>
-    <body name="cube" pos="0 -0.2 0.016"><freejoint/><geom type="box" size="0.015 0.015 0.015" rgba="0.2 0.5 0.9 1" mass="0.03" condim="4" friction="1 0.02 0.001"/></body>
+    <body name="cube" pos="0 -0.2 0.016">
+      <freejoint />
+      <geom type="box" size="0.015 0.015 0.015" rgba="0.2 0.5 0.9 1" mass="0.03" condim="4" friction="1 0.02 0.001" />
+    </body>
   </worldbody>
-  <equality>
-    <!-- gear train + parallelogram links: one servo drives both fingers, fingers stay parallel -->
-    <joint joint1="idler_gear_pin" joint2="gripper" polycoef="0 -1 0 0 0"/>
-    <joint joint1="link_left_pin" joint2="gripper" polycoef="0 1 0 0 0"/>
-    <joint joint1="link_right_pin" joint2="gripper" polycoef="0 -1 0 0 0"/>
-    <joint joint1="finger_left_pin" joint2="gripper" polycoef="0 -1 0 0 0"/>
-    <joint joint1="finger_right_pin" joint2="gripper" polycoef="0 1 0 0 0"/>
-  </equality>
-  <contact><exclude body1="finger_left" body2="finger_right"/></contact>
-  <!-- position servos; ctrl is in radians. STS3215 ~1.9 N*m stall at 7.4 V (~2.9 N*m for the 12 V version) -->
   <actuator>
-    <position name="yaw" joint="yaw" class="arm" ctrlrange="-3.141593 3.141593"/>
-    <position name="shoulder" joint="shoulder" class="arm" ctrlrange="-0.575959 1.53589"/>
-    <position name="elbow" joint="elbow" class="arm" ctrlrange="-2.617994 0.139626"/>
-    <position name="wrist_pitch" joint="wrist_pitch" class="arm" ctrlrange="-1.53589 1.53589"/>
-    <position name="wrist_roll" joint="wrist_roll" class="arm" ctrlrange="-3.141593 3.141593"/>
-    <position name="gripper" joint="gripper" class="grip" ctrlrange="-0.403171 0.584511"/>
+    <position name="yaw" joint="yaw" class="arm" ctrlrange="-3.141593 3.141593" />
+    <position name="shoulder" joint="shoulder" class="arm" ctrlrange="-0.575959 1.53589" />
+    <position name="elbow" joint="elbow" class="arm" ctrlrange="-2.617994 0.139626" />
+    <position name="wrist_pitch" joint="wrist_pitch" class="arm" ctrlrange="-1.53589 1.53589" />
+    <position name="wrist_roll" joint="wrist_roll" class="arm" ctrlrange="-3.141593 3.141593" />
   </actuator>
 </mujoco>
-
