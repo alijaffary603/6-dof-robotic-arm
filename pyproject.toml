@@ -22,6 +22,7 @@ dependencies = [
 dev = ["pytest>=8", "scikit-build-core>=0.10", "pybind11>=2.13", "cmake>=3.24", "ninja"]
 voice = ["faster-whisper==1.2.1", "sounddevice>=0.5"]  # local speech-to-text for run_arm.py --voice
 rl = ["torch>=2.4", "stable-baselines3>=2.4"]  # scripts/train_rl.py and the learned controller
+vision = ["torch>=2.4", "torchvision>=0.19", "transformers==5.27.1"]  # find tools by name (scripts/find_tools.py)
 
 [tool.scikit-build]
 minimum-version = "build-system.requires"
