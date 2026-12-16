@@ -34,7 +34,7 @@ Every tick (50 Hz): read the arm -> ControlCore (faults, state, task, motion lim
 it reports how late ticks were instead of pretending they never are.
 
 Real arm checklist: firmware flashed, servos calibrated (scripts/calibrate_servos.py), serial.port
-set, battery through the fuse, e-stop within reach, arm resting in a safe pose, nothing in its way.
+set or --port given, battery through the fuse, e-stop within reach, arm resting in a safe pose, nothing in its way.
 """
 
 from __future__ import annotations
@@ -113,9 +113,19 @@ def pretend_calibrated(cfg):
     return dataclasses.replace(cfg, servos=servos, gripper_servo=gripper)
 
 
+def serial_port(args, cfg, board=None) -> str | None:
+    """The fake board's own port; else --port; else serial.port in robot.yaml. robot.yaml may hold another
+    machine's port (a Windows COMx), so on a different laptop pass --port rather than editing it."""
+    if board is not None:
+        return board.port
+    return args.port or cfg.serial.port
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--arm", choices=["sim", "fake", "real"], default="sim")
+    ap.add_argument("--port", help="the real board's serial port (default: serial.port in robot.yaml); "
+                                   "macOS: ls /dev/cu.* with the board plugged in")
     ap.add_argument("--task", choices=["follow", "handover", "keyboard", "reach"], default="follow",
                     help="follow: offer the empty gripper to the hand. handover: pick the tool and hand it "
                          "over. keyboard: drive the arm yourself. reach: bring the tool to --goal (RL step 1)")
@@ -160,7 +170,7 @@ def main() -> None:
             if args.arm == "fake":
                 cfg = pretend_calibrated(cfg)
                 board = fake_board_for(cfg)
-            arm = stack.enter_context(Esp32Arm(cfg, port=board.port if board else None))
+            arm = stack.enter_context(Esp32Arm(cfg, port=serial_port(args, cfg, board)))
             clock = Esp32Arm.now
             print(f"board: firmware {arm.info['firmware']}, servo IDs {arm.info['ids']}")
 
@@ -381,9 +391,9 @@ def run_cpp(args, cfg) -> None:
     if args.arm == "fake":
         cfg = pretend_calibrated(cfg)
         board = fake_board_for(cfg)
-    port = board.port if board else cfg.serial.port
+    port = serial_port(args, cfg, board)
     if not port:
-        sys.exit("set serial.port in config/robot.yaml")
+        sys.exit("set serial.port in config/robot.yaml or pass --port")
     rt, hw = cpp_runtime_for(cfg, port)
     print(f"board: firmware {hw.info()['firmware']}, servo IDs {hw.info()['ids']}; loop: C++ thread at 100 Hz")
     with ExitStack() as stack:

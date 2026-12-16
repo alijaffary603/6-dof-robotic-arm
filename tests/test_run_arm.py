@@ -86,3 +86,19 @@ def test_cpp_runtime_on_the_fake_board():
     assert result.returncode == 0, result.stderr
     assert "final state: active" in result.stdout
     assert "ticks in the C++ loop" in result.stdout
+
+
+def test_port_flag_overrides_the_port_in_robot_yaml():
+    """robot.yaml holds one laptop's port (a Windows COMx); another laptop passes --port instead of editing it."""
+    import argparse
+    import importlib.util
+    import types
+
+    spec = importlib.util.spec_from_file_location("run_arm", PROJECT_ROOT / "scripts" / "run_arm.py")
+    run_arm = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(run_arm)
+    cfg = load_config()
+    mac = argparse.Namespace(port="/dev/cu.usbserial-0001")
+    assert run_arm.serial_port(mac, cfg) == "/dev/cu.usbserial-0001"
+    assert run_arm.serial_port(argparse.Namespace(port=None), cfg) == cfg.serial.port
+    assert run_arm.serial_port(mac, cfg, types.SimpleNamespace(port="/dev/ttys009")) == "/dev/ttys009"  # fake board
