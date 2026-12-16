@@ -50,7 +50,7 @@ bus pins, but their power connectors differ.
    the position should change and the voltage should read the battery voltage (11–12.6 V).
 4. Note the `[read N us]` timings. They set the real limit on control rate.
 5. **Flash the arm firmware** (torque stays off until the laptop enables it):
-   `arduino-cli upload --profile waveshare_servo_driver -p /dev/cu.usbserial-XXXX firmware/arm_firmware`,
+   `arduino-cli compile --upload --profile waveshare_servo_driver -p /dev/cu.usbserial-XXXX firmware/arm_firmware`,
    and set `serial.port` in `config/robot.yaml`. Check it answers: `python scripts/calibrate_servos.py --check`
    prints "not calibrated yet" once the board replies.
 6. **Calibrate**: `python scripts/calibrate_servos.py`. Torque is off; support the arm and follow the prompts (zero pose:

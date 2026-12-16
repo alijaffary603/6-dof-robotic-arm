@@ -195,8 +195,10 @@ def main() -> None:
 
     subprocess.run([sys.executable, str(PROJECT_ROOT / "scripts" / "gen_firmware_config.py")], check=True)
     print("\nSaved to config/robot.yaml. Next:\n"
-          "  1. re-flash: arduino-cli upload --profile waveshare_servo_driver -p <port> firmware/arm_firmware\n"
-          "  2. power-cycle the servos, put the arm in the zero pose, run: scripts/calibrate_servos.py --check")
+          "  1. re-flash (compile too: a bare upload sends the last build, from before calibration):\n"
+          "     arduino-cli compile --upload --profile waveshare_servo_driver -p <port> firmware/arm_firmware\n"
+          "  2. power-cycle the servos, put the arm in the zero pose, run:\n"
+          "     scripts/calibrate_servos.py --check [--port <port>]")
 
 
 if __name__ == "__main__":
