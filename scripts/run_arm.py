@@ -8,8 +8,9 @@
     .venv/bin/mjpython scripts/run_arm.py --task handover --viewer   # full handover with a simulated person
     .venv/bin/python scripts/run_arm.py --task reach --goal 0.25,0.05,0.20  # RL step 1: the learned reach policy
 
-Keys (when run in a terminal): e enable · s start · h hold · r resume · x stop · d disable ·
-a acknowledge a fault · q quit. Without a terminal (or with --auto) it enables and starts by itself.
+Keys (when run in a terminal): e enable · s start · h hold · r resume · x stop · d then y disable
+(torque off: the arm drops) · a acknowledge a fault · q quit. Without a terminal (or with --auto) it enables
+and starts by itself.
 
 --task follow (default) offers the empty gripper to the hand. --task handover runs the whole thing
 (robot_assistant/skills/handover_task.py): t requests the tool; the arm picks it from the rack, offers
@@ -55,10 +56,38 @@ from robot_assistant.control import ControlCore, RobotEvent, RobotState
 from robot_assistant.safety import HumanObservation
 from robot_assistant.sim.hand_paths import SyntheticHandPath
 from robot_assistant.skills import ScriptedHandover
+from robot_assistant.skills.teleop import MOVES
 
 DT = 0.02
 STATE_KEYS = {"e": RobotEvent.ENABLE, "s": RobotEvent.START, "h": RobotEvent.HOLD, "r": RobotEvent.RESUME,
         "x": RobotEvent.STOP, "d": RobotEvent.DISABLE, "a": RobotEvent.ACKNOWLEDGE}
+DISABLE_CONFIRM_S = 3.0
+
+
+class DisableConfirm:
+    """Disable cuts servo torque and, with no brakes, the arm DROPS. The controller refuses it mid-motion (active) but
+    accepts it while the arm holds still under torque (ready, e.g. after X; holding). So it takes two keys: d (D in
+    keyboard mode), then y within 3 s. One key was too easy to hit by accident: with Caps Lock on, keyboard teleop's
+    d (move right) arrives as D. Pressing D again only asks again, so Caps Lock plus a run of d presses never disables.
+    (To stop moving, X stops and holds. In an emergency, the hardware e-stop.)"""
+
+    def __init__(self, timeout: float = DISABLE_CONFIRM_S):
+        self.timeout = timeout
+        self._asked: float | None = None
+
+    def check(self, key: str | None, event, now: float):
+        """The event to send for this key press (or None), and a message to show (or None)."""
+        if key is None:
+            return event, None
+        asked, self._asked = self._asked, None
+        if event == RobotEvent.DISABLE:
+            self._asked = now
+            return None, f"disable cuts torque and the arm DROPS: press y within {self.timeout:.0f} s to confirm"
+        if asked is not None:
+            if key in ("y", "Y") and now - asked <= self.timeout:
+                return RobotEvent.DISABLE, "disable confirmed: torque off"
+            return event, "disable cancelled"
+        return event, None
 
 
 class Keyboard:
@@ -237,12 +266,12 @@ def main() -> None:
             # which only confuses a quick test. The real arm stays limp until you press enable.
             core.request(RobotEvent.ENABLE)
         if teleop is not None:
-            print("keys: E enable · S start · H hold · R resume · X stop · D disable · A acknowledge · q quit\n"
-                  "      w/s a/d r/f move the tool · m tool/joint mode · 1-5 joint · +/- jog · o/c gripper · "
-                  "space stop")
+            print("keys: E enable · S start · H hold · R resume · X stop · D then y disable · A acknowledge · "
+                  "q quit\n      w/s a/d r/f move the tool · m tool/joint mode · 1-5 joint · +/- jog · "
+                  "o/c gripper · space stop")
         else:
-            print("keys: e enable · s start · h hold · r resume · x stop · d disable · a acknowledge · q quit"
-                  + (f" · t hand me the {tool_name}" if handover is not None else "")
+            print("keys: e enable · s start · h hold · r resume · x stop · d then y disable · a acknowledge · "
+                  "q quit" + (f" · t hand me the {tool_name}" if handover is not None else "")
                   if keyboard.enabled else "auto: enable, then start")
 
         voice = None
@@ -264,6 +293,7 @@ def main() -> None:
             viewer.cam.lookat[:], viewer.cam.distance, viewer.cam.azimuth = [0.22, 0, 0.2], 1.3, 135
 
         # ---- loop
+        confirm = DisableConfirm()
         compute_ms, late_ms, started = [], [], False
         meas = None
         next_tick, last_status = clock(), 0.0
@@ -279,6 +309,8 @@ def main() -> None:
             if key is not None and teleop is not None:
                 if not teleop.handle_key(key) and key.isupper():
                     event = STATE_KEYS.get(key.lower())  # capitals: the letters drive the arm
+                    if key.lower() in MOVES and event in (None, RobotEvent.DISABLE):
+                        print(f"\n[{now - t0:6.2f} s] {key} is a capital: is Caps Lock on? (the moves are lowercase)")
             elif key is not None:
                 if voice is not None and key == "v":
                     print(f"\n[{now - t0:6.2f} s] listening..." if voice.listen() else "\nalready listening")
@@ -286,6 +318,9 @@ def main() -> None:
                     handover.request(tool_name)
                     print(f"\n[{now - t0:6.2f} s] hand me the {tool_name}: {handover.last_message}")
                 event = STATE_KEYS.get(key.lower())
+            event, note = confirm.check(key, event, now)
+            if note:
+                print(f"\n[{now - t0:6.2f} s] {note}")
             if event is not None:
                 if event == RobotEvent.ACKNOWLEDGE:
                     arm.clear_faults()
@@ -409,6 +444,7 @@ def run_cpp(args, cfg) -> None:
         if auto:
             rt.request(RobotEvent.ENABLE)
         t0, started, last = Esp32Arm.now(), False, None
+        confirm = DisableConfirm()
         while True:
             now = Esp32Arm.now()
             if args.seconds is not None and now - t0 >= args.seconds:
@@ -416,8 +452,11 @@ def run_cpp(args, cfg) -> None:
             key = keyboard.key()
             if key in ("q", "Q"):
                 break
-            if key is not None and STATE_KEYS.get(key.lower()) is not None:
-                rt.request(STATE_KEYS[key.lower()])
+            event, note = confirm.check(key, STATE_KEYS.get(key.lower()) if key is not None else None, now)
+            if note:
+                print(f"\n[{now - t0:6.2f} s] {note}")
+            if event is not None:
+                rt.request(event)
             if args.hand == "camera":
                 obs = live.observation()
             elif args.hand == "synthetic":
