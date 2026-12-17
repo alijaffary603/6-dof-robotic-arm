@@ -51,8 +51,9 @@ bus pins, but their power connectors differ.
 4. Note the `[read N us]` timings. They set the real limit on control rate.
 5. **Flash the arm firmware** (torque stays off until the laptop enables it):
    `arduino-cli compile --upload --profile waveshare_servo_driver -p /dev/cu.usbserial-XXXX firmware/arm_firmware`,
-   and set `serial.port` in `config/robot.yaml`. Check it answers: `python scripts/calibrate_servos.py --check`
-   prints "not calibrated yet" once the board replies.
+   and set `serial.port` in `config/robot.yaml`. Check it answers: start `python scripts/calibrate_servos.py`. The
+   `[1/5] yaw` prompt appears only once the board and every servo have replied; Ctrl-C there changes nothing.
+   (`--check` on an uncalibrated arm stops before it talks to the board.)
 6. **Calibrate**: `python scripts/calibrate_servos.py`. Torque is off; support the arm and follow the prompts (zero pose:
    [docs/media/zero_pose.png](../docs/media/zero_pose.png)). It writes robot.yaml and regenerates `arm_config.h`.
 7. **Re-flash** `arm_firmware` (the laptop refuses a board whose limits don't match robot.yaml), power-cycle the servos,
