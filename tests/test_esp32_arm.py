@@ -89,10 +89,12 @@ def test_refuses_firmware_flashed_with_a_different_config(calibrated_cfg):
         Esp32Arm(calibrated_cfg, port=board.port)
 
 
-def test_refuses_to_run_uncalibrated(real_cfg, calibrated_cfg):
+def test_refuses_to_run_uncalibrated(calibrated_cfg):
+    servos = dict(calibrated_cfg.servos)
+    servos["wrist_roll"] = BusServoConfig(id=servos["wrist_roll"].id)  # one joint not calibrated
     board = fake_board_for(calibrated_cfg)
     with pytest.raises(BoardMismatch, match="calibrate"):
-        Esp32Arm(real_cfg, port=board.port)
+        Esp32Arm(dataclasses.replace(calibrated_cfg, servos=servos), port=board.port)
 
 
 def test_enable_start_and_follow_a_hand(rig):
