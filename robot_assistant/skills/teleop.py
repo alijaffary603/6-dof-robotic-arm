@@ -15,6 +15,9 @@ Keys (one press = one step; hold a key to repeat):
     o / c    open / close the gripper
     space    stop: forget the target, hold where the arm is
 
+Tool mode keeps the wrist roll it starts with (roll barely moves the tool, so the IK would otherwise let it
+drift, and the gripper could turn over). To turn the gripper, use joint mode, joint 5.
+
 The target never runs more than MAX_LEAD ahead of the arm, so holding a key can't queue up a big
 jump, and it is kept inside the shield's workspace so it stays reachable.
 """
@@ -32,6 +35,7 @@ CART_STEP = 0.01  # m per key press
 JOINT_STEP = np.radians(3.0)  # rad per key press
 MAX_LEAD = 0.04  # m the cartesian target may run ahead of the tool
 MAX_JOINT_LEAD = np.radians(10.0)  # rad a joint target may run ahead of the joint
+ROLL_HOLD = np.radians(5.0)  # rad: tool mode keeps the wrist roll this close to where it started
 RESYNC_AFTER = 0.2  # s without being asked: the task was paused, so start again from where the arm is
 
 MOVES = {"w": (1, 0, 0), "s": (-1, 0, 0), "a": (0, 1, 0), "d": (0, -1, 0), "r": (0, 0, 1), "f": (0, 0, -1)}
@@ -48,6 +52,7 @@ class KeyboardTeleop:
         self.gripper = 1.0
         self._pos: np.ndarray | None = None  # cartesian target
         self._start: tuple[float, float, float] | None = None  # (position azimuth, axis azimuth, axis tilt)
+        self._held: ArmChain = chain  # the arm with its wrist roll held, for tool mode's IK
         self._q: np.ndarray | None = None  # joint target
         self._q_ref: np.ndarray | None = None  # where the arm was at the last tick
         self._last_now: float | None = None
@@ -95,6 +100,8 @@ class KeyboardTeleop:
             axis = tool[:3, 2]
             self._start = (np.arctan2(self._pos[1], self._pos[0]), np.arctan2(axis[1], axis[0]),
                            np.arcsin(np.clip(axis[2], -1.0, 1.0)))
+            roll = float(self.chain.clamp(self._q_ref)[-1])  # a servo can read a little past its limit
+            self._held = self.chain.with_roll_range(roll - ROLL_HOLD, roll + ROLL_HOLD)
         return True
 
     def _axis_for(self, p: np.ndarray) -> np.ndarray:
@@ -129,7 +136,7 @@ class KeyboardTeleop:
         lead = self._pos - tool
         if np.linalg.norm(lead) > MAX_LEAD:
             self._pos = tool + lead * (MAX_LEAD / np.linalg.norm(lead))
-        ik = solve_ik(self.chain, self._pos, self._q_ref, target_axis=self._axis_for(self._pos),
+        ik = solve_ik(self._held, self._pos, self._q_ref, target_axis=self._axis_for(self._pos),
                       max_iterations=self.ik_iterations)
         return Proposal(ik.q, self._pos.copy(), ik, self.gripper)
 

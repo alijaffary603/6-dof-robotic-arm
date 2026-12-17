@@ -143,3 +143,30 @@ def test_space_stops_and_unknown_keys_are_ignored(real_cfg):
     assert not teleop.handle_key("E")  # state keys are left to the runner
     assert not teleop.handle_key("z")
     assert teleop.handle_key(" ")
+
+
+@pytest.mark.parametrize("roll_deg", [-90, 0])
+def test_driving_the_tool_keeps_the_wrist_roll(real_cfg, roll_deg):
+    """Roll barely moves the tool, so the IK once let it drift up to 74 deg while driving."""
+    for seed in (0, 3, 5):  # the ones that drifted the most
+        rng = np.random.default_rng(seed)
+        rig = Rig(real_cfg)
+        q = real_cfg.home
+        q[-1] = np.radians(roll_deg)
+        rig.arm.reset(q)
+        rig.started()
+        for _ in range(30):
+            rig.press(str(rng.choice(list("wasdrf"))), times=8)
+            rig.run(1.0)
+            assert abs(np.degrees(rig.arm.joint_positions()[-1]) - roll_deg) < 10
+        assert rig.core.state == RobotState.ACTIVE
+
+
+def test_tool_mode_starts_with_the_wrist_read_just_past_its_limit(real_cfg):
+    """A real servo can read a few degrees past a limit; holding the roll there must not crash the loop."""
+    chain = real_cfg.chain()
+    for sign, limit in ((1, chain.upper[-1]), (-1, chain.lower[-1])):
+        teleop = KeyboardTeleop(chain, real_cfg.safety, real_cfg.joint_names)
+        q = real_cfg.home
+        q[-1] = limit + sign * np.radians(8)
+        assert chain.within_limits(teleop.propose(q, None, 0.0).q_target)
