@@ -192,8 +192,8 @@ def gripper(cfg, out, sc):
     pads = [i for i in range(m.ngeom) if m.geom_dataid[i] in mesh_ids]
     hide_markers(arm)
     tool = arm.chain.fk(cfg.home)[:3, 3]
-    # Side-on: at home the jaws open up and down, so this view shows the gap.
-    rec = out.recorder(arm, Camera(lookat=tuple(tool - [0.05, 0.0, 0.0]), distance=0.3, azimuth=80, elevation=-20))
+    # From above: at home the jaws are flat and open left and right, so this view shows the gap.
+    rec = out.recorder(arm, Camera(lookat=tuple(tool - [0.05, 0.0, 0.0]), distance=0.3, azimuth=80, elevation=-75))
     gaps = []
     while arm.time < 10.0:
         frac = 0.5 + 0.5 * np.cos(2 * np.pi * arm.time / 5.0)  # open -> closed -> open every 5 s

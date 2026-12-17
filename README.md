@@ -36,9 +36,9 @@ cd ~/robot_assistant
 source .venv/bin/activate          # Python 3.11 environment, already set up
 
 pip install -e ".[dev]" --no-build-isolation   # (re)builds the C++ core into robot_assistant._core
-python -m pytest                   # 248 tests (unit, CAD-arm sim, real-hardware path vs a fake board, RL)
+python -m pytest                   # 257 tests (unit, CAD-arm sim, real-hardware path vs a fake board, RL)
 
-cmake --preset debug && cmake --build --preset debug && ctest --preset debug   # 103 C++ tests
+cmake --preset debug && cmake --build --preset debug && ctest --preset debug   # 104 C++ tests
 cmake --preset asan  && cmake --build --preset asan  && ctest --preset asan    # same, under ASan + UBSan
 cmake --preset release && cmake --build --preset release && ./build/release/cpp/rac_bench
 
@@ -106,12 +106,12 @@ streaming app and pass its URL: `--camera http://<phone-ip>:<port>/video`.
 | What | Result |
 |---|---|
 | Follow a smoothly moving hand (perfect sim) | 0.5 cm mean error, within 2 cm 100% of the time |
-| 100 seeded eval scenarios, realistic sim (latency, backlash, friction, noise, camera lag and drops) | 6.0 cm mean error, 0 faults (4.9 cm with the old, 4.3 cm longer gripper) |
-| Full handover: rack → person → home | 12.8 s, no faults; lets go only when the person pulls on the handle |
-| Three controllers on 100 held-out scenarios (reactive / predictive / learned PPO residual) | mean error **6.04** / 6.12 / 6.12 cm; time within 2 cm 20 / **27** / 24% (new gripper: the learned residual's earlier small gain is gone, see [Stage 8](docs/architecture.md)) |
+| 100 seeded eval scenarios, realistic sim (latency, backlash, friction, noise, camera lag and drops) | 6.0 cm mean error, 0 faults with the reactive controller (4.9 cm with the old, 4.3 cm longer gripper) |
+| Full handover: rack → person → home | 12.0 s, no faults; lets go only when the person pulls on the handle |
+| Three controllers on 100 held-out scenarios (reactive / predictive / learned PPO residual) | mean error **6.03** / 6.51 / 6.36 cm; time within 2 cm 19 / **26** / 24%; scenarios ending in a safe hold 0 / 1 / 1 (new gripper, servo box kept on top: the learned residual's earlier small gain is gone, see [Stage 8](docs/architecture.md)) |
 | RL training (8 parallel sims, randomized physics) | 5M steps in ~7.5 min (220× real time) |
 | Control tick, all in C++ (`--runtime cpp`, 100 Hz) | compute p50 0.07 ms, p99 0.2 ms; ticks start ~1.8 ms late (macOS) |
-| Reaching a goal point, 200 fresh held-out cases (our IK / learned PPO policy) | success, nobody in view: **93.5** / 86.5%; person far away: **99** / 90%. Both are ~0.4 cm off when they arrive |
+| Reaching a goal point, 200 fresh held-out cases (our IK / learned PPO policy) | success, nobody in view: **93.5** / 86%; person far away: **99** / 90%. Both are ~0.4 cm off when they arrive |
 | Voice ("hand me the screwdriver", synthesized speech) | recognized and acted on; anything off-list rejected |
 
 Masses, servo stiffness and every realism parameter are still estimates (labeled in `sim/realism.py`). None of

@@ -249,7 +249,22 @@ ControlCore, so a hostile network is still stopped by the shield (tested). Train
 every assumed realism parameter randomized ×0.5–1.5 per episode, and PPO (Stable-Baselines3) on 8 parallel sims at
 about 11,000 steps/s (220× real time). 5M steps (27.8 h of simulated handovers) take about 7.5 minutes.
 
-**Current arm (new gripper and wrist, 2026-12-12 CAD; policy retrained on it, 5M steps):**
+**Current arm, gripper kept servo-box-up (`arm.pointing_roll`, 2026-12-17; same policy as the next table, not retrained):**
+
+| 100 held-out eval scenarios, realistic sim | Reactive (1) | Predictive (2) | Learned residual (3) |
+|---|---|---|---|
+| Error vs the true hand | **6.03 cm** | 6.51 cm | 6.36 cm |
+| Time within 2 cm | 19.0% | **25.8%** | 24.0% |
+| p95 error | **14.2 cm** | 16.3 cm | 15.7 cm |
+| Shield refusals near the hand (ticks) | 20.6 | **19.4** | 20.3 |
+| Scenarios ending in a fault (safe hold) | 0 | 1 (elbow tracking, at speed) | 1 (same) |
+
+Wrist roll barely changes where the gripper points, so the IK used to let it drift anywhere, and the gripper's servo
+box could end up underneath. `arm.pointing_roll` now keeps it on top. The cost is small: on 300 other scenarios the mean
+error rose by 0.17 / 0.14 / 0.10 cm (standard error 0.07), with no faults. Both faults above are the elbow lagging its
+command just past the 10° limit (11.1° and 10.0°) during a fast move, not the wrist.
+
+**Same arm with the roll left free (new gripper and wrist, 2026-12-12 CAD; policy retrained on it, 5M steps):**
 
 | 100 held-out eval scenarios, realistic sim | Reactive (1) | Predictive (2) | Learned residual (3) |
 |---|---|---|---|
@@ -375,6 +390,10 @@ and refused by the training env too). Validation at 6M steps: 92.5% success, 0.3
 | Faults | 0 | 0 | 0 | 0 |
 | Ticks the shield refused a move | 0.09 | 13.1 | 0.17 | 15.7 |
 | Randomized physics: success | 93.5% | 86.5% | 99.0% | 90.0% |
+
+Re-run on 2026-12-17 with the new home pose (wrist at -90, servo box on top; half the cases start from home), same
+policy and cases: 93.5 / 86.0 / 99.0 / 90.0%, nominal and randomized, with one fault in the 200 randomized IK cases at
+full speed. So one learned case changed, nothing else of note.
 
 The same two criteria fail (success with nobody in view; time to reach at full speed); the others pass, and the
 policy file still drives the fake board to 0.49 cm. The refusal cost did not reduce refusals. The failure tail: 43 of
