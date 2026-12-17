@@ -130,6 +130,7 @@ def test_disable_takes_a_second_key_and_caps_lock_never_triggers_it():
     assert c.check("Y", None, now=7.5) == (None, "disable cancelled")  # too late
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="uses a POSIX pseudo-terminal")
 def test_caps_lock_in_keyboard_mode_asks_instead_of_dropping_the_arm():
     """End to end on a pseudo-terminal (sim). After X the arm is ready: holding still under torque, where the
     controller accepts disable (it refuses it mid-motion). D D D (Caps Lock + d) and a capital W leave it ready and
