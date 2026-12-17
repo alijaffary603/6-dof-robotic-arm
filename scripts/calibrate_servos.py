@@ -37,7 +37,8 @@ ZERO = {
     "shoulder": "the upper arm points straight up",
     "elbow": "the forearm continues straight up from the upper arm",
     "wrist_pitch": "the gripper continues straight up from the forearm",
-    "wrist_roll": "the gripper jaws open toward the front and back, not left and right",
+    "wrist_roll": ("the gripper jaws open toward the front and back, and the gripper's servo box is on the robot's "
+                   "RIGHT (your left if you stand in front of it). Half a turn off, it would work upside down"),
 }
 # A direction you can actually move each joint from zero (within its limits), and its sign.
 TEST_MOVE = {
