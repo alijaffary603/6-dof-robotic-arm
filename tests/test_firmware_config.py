@@ -13,7 +13,9 @@ def test_generated_firmware_header_is_up_to_date(real_cfg):
 
 
 def test_uncalibrated_servos_get_no_usable_limits_and_the_board_refuses_torque(real_cfg):
-    s = board_settings(real_cfg)
+    servos = dict(real_cfg.servos)
+    servos["wrist_pitch"] = BusServoConfig(id=servos["wrist_pitch"].id)  # one joint not calibrated
+    s = board_settings(dataclasses.replace(real_cfg, servos=servos))
     assert not s.calibrated  # the firmware's BoardLogic refuses Enable while this is false
 
 

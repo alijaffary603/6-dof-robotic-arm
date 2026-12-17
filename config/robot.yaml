@@ -144,15 +144,17 @@ handover:
   grab_near: 0.06            # m: palm this close to the handle's end for a pull to count
   grab_hold_time: 0.15       # s the pull has to last
 
-# Bus servos, by joint. IDs follow firmware/README.md. Yaw, shoulder, and elbow were
-# measured in a guided pass; verify their zero readings after a servo power cycle.
-# The wrist joints remain uncalibrated, so the arm refuses to enable torque.
+# Bus servos, by joint. IDs follow firmware/README.md. Yaw, shoulder, elbow and wrist_pitch
+# were measured in a guided pass on 2026-12-16 (COM6); verify their zero readings after a
+# servo power cycle.
+# wrist_roll is a PLACEHOLDER, not measured: the claw isn't attached yet, so its zero and
+# direction don't matter. Once the claw is on, run scripts/calibrate_servos.py and re-flash.
 servos:
   yaw:         {id: 1, zero: 2048, direction: -1}
   shoulder:    {id: 2, zero: 2048, direction: -1}
   elbow:       {id: 3, zero: 2048, direction: -1}
-  wrist_pitch: {id: 4, zero: null, direction: null}
-  wrist_roll:  {id: 5, zero: null, direction: null}
+  wrist_pitch: {id: 4, zero: 2048, direction: -1}
+  wrist_roll:  {id: 5, zero: 2048, direction: -1}  # PLACEHOLDER: not calibrated (no claw yet)
   gripper: null              # gripper being redesigned: the board drives the 5 arm joints only. When it's back:
                              # gripper: {id: 6, open: null, closed: null}   then calibrate it and re-flash.
 

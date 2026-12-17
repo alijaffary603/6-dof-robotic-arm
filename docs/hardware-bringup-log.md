@@ -36,3 +36,19 @@ through this board remains a design check before full-arm operation.
 Sources: [General Driver for Robots](https://www.waveshare.com/wiki/General_Driver_for_Robots),
 [ST3215 specifications](https://docs.waveshare.com/ST3215_Servo),
 [Waveshare's General Driver ST3215 example](https://www.waveshare.com/wiki/Tutorial_III%3A_ST3215_Serial_Bus_Servo_Control_Demo).
+
+## 2026-12-16: calibration and first keyboard drive (COM6, claw not attached)
+
+- `arm_firmware` flashed on the General Driver (upload needed the manual BOOT + EN sequence).
+- Guided calibration: yaw, shoulder, elbow and wrist_pitch all came out direction −1. **wrist_roll is a
+  placeholder** (zero 2048, direction −1) since the claw isn't attached; calibrate it once the gripper is on.
+- After re-flashing and a servo power cycle, `calibrate_servos.py --check` in the zero pose read
+  yaw 3.4°, shoulder −3.8°, elbow 4.0°, wrist_pitch 0.6° (by-eye accuracy): the offsets survived.
+  Servos reported 10.8 V at rest.
+- `run_arm.py --arm real --task keyboard --hand none`: enable, hold and start worked. On the first
+  cartesian move the arm moved slightly, then stopped: **under_voltage** (servo-reported voltage below
+  9.7 V under load) and a **tracking** fault (arm fell >10° behind). One earlier momentary under_voltage
+  happened with torque off. Likely a partly discharged, unbalanced pack and/or a loose contact in the
+  battery → fuse → board → servo path. Next: balance charge to 12.6 V, check the connectors, measure
+  pack vs servo-reported voltage under load with a multimeter.
+- On Windows the 50 Hz loop's ticks started up to ~52 ms late (timer resolution); not yet fixed.
