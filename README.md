@@ -1,8 +1,11 @@
 # Robot Assistant
 
-A vision-guided 6-DOF robot arm that hands tools to people: *"hand me the screwdriver."*
-It tracks your hand with an iPhone camera, offers the tool handle-first, and keeps a
-hand-written safety shield between every motion command and the motors.
+A vision-guided robot arm (5 joints plus a gripper) that hands tools to people: *"hand me the screwdriver."*
+The goal: it finds the tool with an iPhone camera, offers it handle-first, lets go when you pull on it, and
+keeps a hand-written safety shield between every motion command and the motors.
+
+**Status (December 2026):** the whole handover runs in simulation. On the real arm, the board, firmware and USB protocol
+work and 3 of 5 joints are calibrated, but it has not moved under this software yet. The gripper has no servo yet.
 
 ![Our CAD arm in MuJoCo following a hand and backing off when it lunges](docs/media/handover.gif)
 
@@ -12,18 +15,18 @@ hand (skin-colored sphere); when the hand lunges, the safety shield slows and ba
 ```
 "Hand me the screwdriver"
         │
-  Speech → LLM planner → behavior tree            (coming next)
+  Speech (local Whisper) → fixed command parser → allowed-object list   ✅ tested on synthesized speech
         │
-  Perception                         Motion
-  · hand tracking (MediaPipe)  ✅     · inverse kinematics (our own DLS solver) ✅
-  · 2-camera 3D triangulation  ✅     · scripted handover baseline ✅
-  · tool detection             ⏳     · RL policy (MuJoCo + Gymnasium) ⏳
-        │                            · SAFETY SHIELD (never learned) ✅
-        │                            · motion limiter, robot states, fault monitor (C++) ✅
+  Perception                                      Motion
+  · hand tracking (MediaPipe) ✅                  · inverse kinematics (our own DLS solver) ✅
+  · palm in the robot frame from one camera ✅    · full handover task: rack → offer → release → home ✅ sim
+  · find objects by name (OWLv2 + SAM 2)          · learned policies (PPO): hand following, reaching ✅ sim
+    ✅ built, not yet tried on real photos        · SAFETY SHIELD (never learned) ✅
+        │                                         · motion limiter, robot states, fault monitor (C++) ✅
         │
   ControlCore: faults → state → task → smooth (v/a/j limits) → shield verifies → command      ✅
         │
-  SimArm (MuJoCo) ✅  |  Esp32Arm → USB → ESP32 firmware → ST3215 bus  ✅ software, untested on hardware
+  SimArm (MuJoCo) ✅  |  Esp32Arm → USB → ESP32 firmware → ST3215 bus  ✅ calibration, ⏳ motion
 ```
 
 ## Quick start (macOS)
@@ -33,7 +36,7 @@ cd ~/robot_assistant
 source .venv/bin/activate          # Python 3.11 environment, already set up
 
 pip install -e ".[dev]" --no-build-isolation   # (re)builds the C++ core into robot_assistant._core
-python -m pytest                   # 200 tests (unit, CAD-arm sim, real-hardware path vs a fake board, RL)
+python -m pytest                   # 248 tests (unit, CAD-arm sim, real-hardware path vs a fake board, RL)
 
 cmake --preset debug && cmake --build --preset debug && ctest --preset debug   # 103 C++ tests
 cmake --preset asan  && cmake --build --preset asan  && ctest --preset asan    # same, under ASan + UBSan
@@ -47,17 +50,20 @@ python -m mujoco.viewer --mjcf=assets/arm/arm.xml   # the raw CAD model with a s
 
 python scripts/import_arm_model.py --write # after re-exporting the CAD: update robot.yaml from it
 
-python scripts/run_arm.py                  # control core + sim arm + simulated hand (keys: e s h r x d a q)
+python scripts/run_arm.py                  # control core + sim arm + simulated hand (keys: e s h r x a q, d then y)
 python scripts/run_arm.py --task handover --auto        # the whole handover: rack -> person -> home (sim)
 python scripts/run_arm.py --task keyboard --hand none   # drive the arm yourself (w/s a/d r/f, m, 1-5, +/-, o/c)
 python scripts/run_arm.py --arm fake       # the real-hardware code path against a simulated board
-python scripts/train_rl.py                 # train the learned controller: PPO on 8 parallel sims (pip install -e ".[rl]")
+python scripts/train_rl.py                 # train the hand-following policy: PPO on 8 parallel sims (pip install -e ".[rl]")
 python scripts/evaluate.py                 # reactive vs predictive vs learned on 100 held-out eval scenarios
+python scripts/train_rl.py --task reach    # train the reaching policy (RL step 1)
+python scripts/run_arm.py --task reach --goal 0.25,0.05,0.20   # run it (--reach-controller ik for the IK baseline)
+python scripts/find_tools.py --image tools.jpg   # find tools by name in a photo (pip install -e ".[vision]")
 python scripts/run_arm.py --task handover --voice   # press v and say "hand me the screwdriver" (pip install -e ".[voice]")
 python scripts/run_arm.py --auto --seconds 10 --log data/logs/run.jsonl && python scripts/replay.py data/logs/run.jsonl
 python scripts/plot_log.py data/logs/run.jsonl   # one image of a session: joints, state, distance, shield, gripper
 python scripts/run_arm.py --arm fake --runtime cpp   # the whole 100 Hz loop in a C++ thread
-python scripts/run_arm.py --arm real --hand camera   # the real arm following your hand (see bring-up below)
+python scripts/run_arm.py --arm real --port /dev/cu.usbserial-XXXX --task keyboard --hand none   # the real arm's first moves
 
 python scripts/list_cameras.py             # find your iPhone's camera index
 python scripts/hand_tracking_demo.py       # live hand tracking (q to quit)
@@ -87,8 +93,10 @@ streaming app and pass its URL: `--camera http://<phone-ip>:<port>/video`.
 | `robot_assistant/sim/` | The CAD arm in MuJoCo (`cad_model.py`), realistic servos and camera (`realism.py`), seeded train/eval scenarios (`scenarios.py`), and the simulated tool and person for handovers (`handover_world.py`). |
 | `robot_assistant/hardware/` | `ArmInterface` with `SimArm` (MuJoCo) and `Esp32Arm` (the real arm via the ESP32), plus the firmware settings generated from robot.yaml. Controllers can't tell them apart. (`RealArm` is the legacy PWM driver.) |
 | `robot_assistant/safety/shield.py` | Safety shield: joint limits, workspace, stop zone, distance-based closing-speed limit, blind-mode crawl. |
-| `robot_assistant/skills/` | `handover_task.py`: the full handover (rack → offer → grab detection → release → home). `handover.py`: follow-the-hand baseline. `teleop.py`: keyboard driving. |
-| `robot_assistant/perception/` | Threaded camera, hand tracking + open/closed palm, palm position in the robot frame from one calibrated camera, One Euro smoothing, stereo triangulation. |
+| `robot_assistant/skills/` | `handover_task.py`: the full handover (rack → offer → grab detection → release → home). `handover.py`: follow-the-hand baseline. `predictive.py`: the same with a Kalman filter on the hand. `teleop.py`: keyboard driving. |
+| `robot_assistant/learning/` | The two PPO policies and their Gymnasium environments: `residual.py` + `env.py` (small corrections to hand following), `reach.py` + `reach_env.py` (reaching a goal point). |
+| `robot_assistant/voice/` | Push-to-talk, local Whisper, and the fixed command parser. |
+| `robot_assistant/perception/` | Threaded camera, hand tracking + open/closed palm, palm position in the robot frame from one calibrated camera, One Euro smoothing, stereo triangulation. `objects.py` + `object_locator.py`: find an object by name, place it on the tray, and plan the grasp. |
 | `firmware/` | `arm_firmware` (the arm), the [bench-tested General Driver setup sketch](firmware/general_driver_setup/README.md), `st3215_set_id`, `st3215_bringup`; legacy PCA9685 firmware (do not flash). See [firmware/README.md](firmware/README.md). |
 | `scripts/` | Demos and tools. |
 | `tests/` | Unit + end-to-end simulation tests. |
@@ -103,10 +111,15 @@ streaming app and pass its URL: `--camera http://<phone-ip>:<port>/video`.
 | Three controllers on 100 held-out scenarios (reactive / predictive / learned PPO residual) | mean error **6.04** / 6.12 / 6.12 cm; time within 2 cm 20 / **27** / 24% (new gripper: the learned residual's earlier small gain is gone, see [Stage 8](docs/architecture.md)) |
 | RL training (8 parallel sims, randomized physics) | 5M steps in ~7.5 min (220× real time) |
 | Control tick, all in C++ (`--runtime cpp`, 100 Hz) | compute p50 0.07 ms, p99 0.2 ms; ticks start ~1.8 ms late (macOS) |
+| Reaching a goal point, 200 fresh held-out cases (our IK / learned PPO policy) | success, nobody in view: **93.5** / 86.5%; person far away: **99** / 90%. Both are ~0.4 cm off when they arrive |
 | Voice ("hand me the screwdriver", synthesized speech) | recognized and acted on; anything off-list rejected |
 
 Masses, servo stiffness and every realism parameter are still estimates (labeled in `sim/realism.py`). None of
-this has run on the real arm yet.
+these results are from the real arm. The simulated grasp is simplified: the tool attaches to the gripper when the
+gripper closes in the right place, with no contact physics, and the claw can't move in the current CAD model.
+
+Neither learned policy beats the hand-written controller for its task yet. [Stage 8](docs/architecture.md) has the
+failure analysis.
 
 ## Design decisions worth knowing
 
@@ -146,12 +159,18 @@ and [measured bring-up record](docs/hardware-bringup-log.md). For the full arm, 
 flash `arm_firmware` → `scripts/calibrate_servos.py` → re-flash → `--check` after a power cycle → `run_arm.py --arm real`
 (enable and hold first, motion later). Camera setup: [docs/perception.md](docs/perception.md).
 
+- [x] Servo IDs 1-5 set, board and firmware talking to the laptop (Windows), yaw/shoulder/elbow calibrated.
+- [ ] Calibrate the two wrist joints, then re-flash (`run_arm.py --arm real` refuses until all five are done).
+- [ ] Get USB working on the Mac (the board powers up but doesn't show up as a serial port yet).
 - [ ] Check the built arm matches the CAD; weigh the parts.
 - [ ] 3S LiPo through a fuse; e-stop in the servo supply; arm resting in a safe pose.
 - [ ] Rehearse first with `run_arm.py --arm fake`, which runs the same software against a simulated board.
 
 ## Next steps
-See [docs/architecture.md](docs/architecture.md). Done: Stage 1 (C++ kinematics), Stage 1b (real arm from CAD),
-Stage 2 (states, faults, motion limiter), Stage 5 software (protocol, firmware, driver, calibration). Next: run it on
-the hardware (Stage 5 HIL), then Stage 3 (shield v2 in C++, so the whole control tick moves to C++). Reinforcement
-learning comes after Stages 2–6.
+1. **First motion on the real arm:** finish the calibration, then hold still, keyboard, and hand following.
+2. **Gripper:** a servo, a claw that moves in the CAD, and its measured opening.
+3. **Camera on real objects:** check and tune `find_tools.py` on photos of our own tools.
+4. **The full handover on the real arm.**
+5. **More learning, after that:** grasping, pushing, then acting from camera images.
+
+The software stages, with acceptance criteria and measured results, are in [docs/architecture.md](docs/architecture.md).
