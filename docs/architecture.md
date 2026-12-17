@@ -261,7 +261,8 @@ about 11,000 steps/s (220× real time). 5M steps (27.8 h of simulated handovers)
 
 Wrist roll barely changes where the gripper points, so the IK used to let it drift anywhere, and the gripper's servo
 box could end up underneath. `arm.pointing_roll` now keeps it on top. The cost is small: on 300 other scenarios the mean
-error rose by 0.17 / 0.14 / 0.10 cm (standard error 0.07), with no faults. Both faults above are the elbow lagging its
+error rose by 0.17 / 0.14 / 0.10 cm (standard error 0.07), with no faults. On 644 smooth-hand scenarios it rose from
+2.91 to 3.12 cm (reactive) and 2.52 to 2.70 cm (predictive), so prediction is still worth the same 13%. Both faults above are the elbow lagging its
 command just past the 10° limit (11.1° and 10.0°) during a fast move, not the wrist.
 
 **Same arm with the roll left free (new gripper and wrist, 2026-12-12 CAD; policy retrained on it, 5M steps):**

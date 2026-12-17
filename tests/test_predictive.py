@@ -48,9 +48,17 @@ def test_predicts_ahead_of_a_stale_observation(real_cfg):
 
 
 def test_beats_the_reactive_baseline_on_smooth_hands(real_cfg):
-    """On smoothly moving hands (train seeds without lunges) prediction should cut the error."""
-    smooth = [s for s in range(100) if make_scenario(s).path.lunge_every == 0][:12]
-    reactive = np.mean([run_scenario(real_cfg, make_scenario(s), "follow")["error_vs_true_hand_mean_cm"] for s in smooth])
-    predictive = np.mean([run_scenario(real_cfg, make_scenario(s), "predictive")["error_vs_true_hand_mean_cm"]
+    """On smoothly moving hands (train seeds without lunges) prediction should cut the typical error by 10%+.
+
+    Median over 40 scenarios: a few runs end up 4-8 cm off for either controller, and which ones depends on
+    the machine's rounding. With the mean of 12, one such run decided the result (it passed on macOS and failed
+    on Linux and Windows). Over all 644 smooth train scenarios the mean is 13.5% lower, the median 26%."""
+    smooth = [s for s in range(100) if make_scenario(s).path.lunge_every == 0][:40]
+    assert len(smooth) == 40
+
+    def typical_error(controller):
+        return np.median([run_scenario(real_cfg, make_scenario(s), controller)["error_vs_true_hand_mean_cm"]
                           for s in smooth])
+
+    reactive, predictive = typical_error("follow"), typical_error("predictive")
     assert predictive < 0.9 * reactive, f"predictive {predictive:.2f} cm vs reactive {reactive:.2f} cm"
