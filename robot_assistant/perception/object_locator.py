@@ -43,12 +43,12 @@ def approach_axis(azimuth_deg: float, tilt_deg: float) -> np.ndarray:
 
 def reachable(cfg: RobotConfig, position: np.ndarray, axis: np.ndarray) -> bool:
     """Pre-grasp (8 cm back), grasp, and lift-out (5 cm up, 6 cm back) all solvable, in that order."""
-    from ..kinematics import solve_ik
+    from ..kinematics import solve_pointing_ik
 
     chain = cfg.chain()
     seed = cfg.home
     for p in (position - 0.08 * axis, position, position + [0.0, 0.0, 0.05] - 0.06 * axis):
-        ik = solve_ik(chain, p, seed, target_axis=axis, restarts=10, rng=0, max_iterations=200)
+        ik = solve_pointing_ik(chain, p, seed, axis, restarts=10, rng=0, max_iterations=200)
         if not ik.success:
             return False
         seed = ik.q

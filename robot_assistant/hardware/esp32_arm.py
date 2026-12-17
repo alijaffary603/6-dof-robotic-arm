@@ -65,7 +65,7 @@ def cpp_runtime_for(cfg: RobotConfig, port: str, dt: float = 0.01):
                        np.full(n, np.radians(cfg.motion.max_acceleration_dps2)),
                        np.full(n, np.radians(cfg.motion.max_jerk_dps3)), fault_limits(cfg),
                        shield_config(cfg.safety, cfg.max_joint_speed), cfg.faults.tracking_delay, hw,
-                       _core.OfferTask(cfg.safety.perception_timeout))
+                       _core.OfferTask(cfg.safety.perception_timeout, ik_model=chain.pointing.model))
     return rt, hw
 
 

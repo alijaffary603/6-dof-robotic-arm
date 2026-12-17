@@ -17,7 +17,7 @@ from typing import Callable
 
 import numpy as np
 
-from ..kinematics import ArmChain, solve_ik
+from ..kinematics import ArmChain, solve_pointing_ik
 from ..safety import HumanObservation
 from ..skills.handover import Proposal, offer_pose
 from ..skills.predictive import PredictiveHandover
@@ -80,7 +80,7 @@ class ResidualHandover(PredictiveHandover):
         action = np.clip(action, -1.0, 1.0)
         self.last_action = action
         target = base_target + self.max_offset * action
-        ik = solve_ik(self.chain, target, q_ref, target_axis=axis, max_iterations=self.ik_iterations)
+        ik = solve_pointing_ik(self.chain, target, q_ref, axis, max_iterations=self.ik_iterations)
         return Proposal(ik.q, target, ik)
 
 

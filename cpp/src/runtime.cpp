@@ -161,7 +161,7 @@ bool OfferTask::propose(const ArmModel& model, const JointVector& q_ref, const H
   t.axis = radial;
   IkOptions opt;
   opt.max_iterations = ik_iterations_;
-  target = solve_ik(model, t, q_ref, opt).q;
+  target = solve_ik(ik_model_ ? *ik_model_ : model, t, q_ref, opt).q;
   return true;
 }
 

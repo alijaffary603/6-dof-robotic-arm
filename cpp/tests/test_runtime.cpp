@@ -87,6 +87,22 @@ TEST(Runtime, RunsAtItsRateAndFollowsAHandSetFromAnotherThread) {
   EXPECT_GT((s.q_command - test::home()).norm(), 0.05);
 }
 
+TEST(OfferTask, KeepsTheWristRollInTheIkModelsRange) {
+  // The wrist turns freely, so only the IK model's range decides which way up the gripper is.
+  const ArmModel arm = test::placeholder_arm();
+  std::vector<JointSpec> joints = arm.joints();
+  joints.back().lower = test::deg(-50);
+  joints.back().upper = test::deg(-40);
+  OfferTask task(0.5, 0.12, 30, ArmModel(joints, arm.tool_offset()));
+  HumanObservation human;
+  human.points = palm_at(arm.fk(test::home()).translation() + Vec3(0.10, 0.05, 0.0));
+  human.timestamp = 0.0;
+  JointVector target;
+  ASSERT_TRUE(task.propose(arm, test::home(), &human, 0.0, target));  // home has roll 0
+  EXPECT_GE(target[5], test::deg(-50) - 1e-9);
+  EXPECT_LE(target[5], test::deg(-40) + 1e-9);
+}
+
 TEST(Runtime, StopAndStartAreSafeToRepeat) {
   const ArmModel arm = test::placeholder_arm();
   IdealArm hw(test::home());

@@ -4,7 +4,9 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "rac/control_core.hpp"
@@ -109,14 +111,21 @@ class Runtime {
 /// robot_assistant.skills.ScriptedHandover), so the whole loop can run without Python.
 class OfferTask : public RuntimeTask {
  public:
-  explicit OfferTask(double perception_timeout, double standoff = 0.12, int ik_iterations = 30)
-      : perception_timeout_(perception_timeout), standoff_(standoff), ik_iterations_(ik_iterations) {}
+  /// ik_model: the arm the IK solves with, if not the runtime's own. robot.yaml's arm.pointing_roll uses it
+  /// to keep the gripper the right way up (the same arm with a narrower wrist-roll range).
+  explicit OfferTask(double perception_timeout, double standoff = 0.12, int ik_iterations = 30,
+                     std::optional<ArmModel> ik_model = std::nullopt)
+      : perception_timeout_(perception_timeout),
+        standoff_(standoff),
+        ik_iterations_(ik_iterations),
+        ik_model_(std::move(ik_model)) {}
   bool propose(const ArmModel& model, const JointVector& q_ref, const HumanObservation* human, double now,
                JointVector& target) override;
 
  private:
   double perception_timeout_, standoff_;
   int ik_iterations_;
+  std::optional<ArmModel> ik_model_;
 };
 
 }  // namespace rac

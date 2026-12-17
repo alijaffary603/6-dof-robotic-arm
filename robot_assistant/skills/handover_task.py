@@ -33,7 +33,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..config import RobotConfig, ToolConfig
-from ..kinematics import ArmChain, solve_ik
+from ..kinematics import ArmChain, solve_pointing_ik
 from ..safety import HumanObservation
 from .handover import Proposal, offer_pose
 
@@ -239,7 +239,7 @@ class HandoverTask:
                 return Proposal(q_ref.copy(), tool_point.copy(), None, self.gripper)
             standoff = self.held_length + self.cfg.handover.gap
             target, axis = offer_pose(palm, standoff)
-            ik = solve_ik(self.chain, target, q_ref, target_axis=axis, max_iterations=self.ik_iterations)
+            ik = solve_pointing_ik(self.chain, target, q_ref, axis, max_iterations=self.ik_iterations)
             return Proposal(ik.q, target, ik, self.gripper)
 
         if self.phase == "release":
@@ -264,8 +264,8 @@ class HandoverTask:
     # ---- helpers
 
     def _solve(self, position, axis, seed) -> np.ndarray | None:
-        ik = solve_ik(self.chain, np.asarray(position, dtype=float), seed, target_axis=axis, restarts=10, rng=0,
-                      max_iterations=200)
+        ik = solve_pointing_ik(self.chain, np.asarray(position, dtype=float), seed, axis, restarts=10, rng=0,
+                               max_iterations=200)
         return ik.q if ik.success else None
 
     def _joint_move(self, q_ref, goal) -> Proposal:
@@ -280,5 +280,5 @@ class HandoverTask:
         point, finished = line.point(now)
         if finished and np.linalg.norm(tool_point - line.end) < AT_TARGET:
             self._goto(next_phase, now)
-        ik = solve_ik(self.chain, point, q_ref, target_axis=line.axis, max_iterations=self.ik_iterations)
+        ik = solve_pointing_ik(self.chain, point, q_ref, line.axis, max_iterations=self.ik_iterations)
         return Proposal(ik.q, point, ik, self.gripper)

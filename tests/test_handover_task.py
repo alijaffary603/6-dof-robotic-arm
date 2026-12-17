@@ -63,6 +63,10 @@ def test_full_handover(real_cfg):
     assert scene.run(40.0, until=lambda: scene.task.phase == "idle" and scene.world.holder == "hand")
     assert scene.phases == FULL_SEQUENCE
     assert not any(out.faults.any() for _, _, out, _ in scene.log)
+    # The wrist stays the right way up the whole time (arm.pointing_roll).
+    lo, hi = np.radians(real_cfg.pointing_roll_deg)
+    rolls = [out.q_command[-1] for _, _, out, _ in scene.log]
+    assert lo - 0.02 <= min(rolls) and max(rolls) <= hi + 0.02
     np.testing.assert_allclose(scene.arm.joint_positions(), real_cfg.home, atol=np.radians(2))
     # The tool really went with the person: its handle is where their hand is.
     assert np.linalg.norm(scene.world.handle_end() - scene.person.palm) < 0.03

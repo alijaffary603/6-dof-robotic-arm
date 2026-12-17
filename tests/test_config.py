@@ -49,3 +49,12 @@ def test_bad_safety_ordering_is_rejected(tmp_path):
 
     with pytest.raises(ValueError, match="stop_distance < slow_distance"):
         load_config(_write_modified(tmp_path, change))
+
+
+@pytest.mark.parametrize("bad", [[-82, -98], [-200, -170]])  # backwards; outside the joint's limits
+def test_bad_pointing_roll_is_rejected(tmp_path, bad):
+    def change(raw):
+        raw["arm"]["pointing_roll"] = bad
+
+    with pytest.raises(ValueError, match="pointing_roll"):
+        load_config(_write_modified(tmp_path, change))

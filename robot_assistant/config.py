@@ -228,6 +228,7 @@ class RobotConfig:
     tools: dict[str, ToolConfig] | None = None  # the tool rack (None: no tools configured)
     handover: HandoverConfig = HandoverConfig()
     objects: ObjectsConfig = ObjectsConfig()
+    pointing_roll_deg: tuple[float, float] | None = None  # last joint's range while pointing (None: any roll)
 
     @property
     def joint_names(self) -> list[str]:
@@ -288,6 +289,8 @@ def _parse(raw: dict) -> RobotConfig:
         joints=joints,
         tool_offset=_vec3(arm["tool_offset"]),
         home_deg=tuple(float(x) for x in arm["home"]),
+        pointing_roll_deg=None if arm.get("pointing_roll") is None else
+        (float(arm["pointing_roll"][0]), float(arm["pointing_roll"][1])),
         max_joint_speed_dps=float(arm["max_joint_speed"]),
         gripper=GripperConfig(
             channel=int(g["servo"]["channel"]),
@@ -420,6 +423,11 @@ def _validate(cfg: RobotConfig, path: Path) -> None:
         for j, h in zip(cfg.joints, cfg.home_deg):
             if not j.limits_deg[0] <= h <= j.limits_deg[1]:
                 problems.append(f"arm.home: {j.name}={h} is outside its limits {list(j.limits_deg)}")
+    if cfg.pointing_roll_deg is not None and cfg.joints:
+        (lo, hi), (jlo, jhi) = cfg.pointing_roll_deg, cfg.joints[-1].limits_deg
+        if not jlo <= lo < hi <= jhi:
+            problems.append(f"arm.pointing_roll: need lower < upper, inside {cfg.joints[-1].name}'s limits "
+                            f"[{jlo}, {jhi}], got [{lo}, {hi}]")
     sf = cfg.safety
     if not 0 < sf.stop_distance < sf.slow_distance:
         problems.append("safety: need 0 < stop_distance < slow_distance")

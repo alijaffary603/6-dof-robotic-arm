@@ -31,14 +31,17 @@ class ArmChain:
             np.asarray(tool_offset, dtype=float),
         )
         self.names = names
+        self._origins, self._axes = origins, axes
         self.lower = np.asarray(self._model.lower)
         self.upper = np.asarray(self._model.upper)
         self.tool_offset = np.asarray(self._model.tool_offset)
+        # The same arm with the wrist roll kept to arm.pointing_roll: solve_pointing_ik uses it.
+        self.pointing: ArmChain = self
 
     @classmethod
     def from_config(cls, cfg: RobotConfig) -> ArmChain:
         limits = np.radians([j.limits_deg for j in cfg.joints])
-        return cls(
+        chain = cls(
             names=[j.name for j in cfg.joints],
             origins=[j.origin for j in cfg.joints],
             axes=[j.axis for j in cfg.joints],
@@ -46,6 +49,15 @@ class ArmChain:
             upper=limits[:, 1],
             tool_offset=cfg.tool_offset,
         )
+        if cfg.pointing_roll_deg is not None:
+            chain.pointing = chain.with_roll_range(*np.radians(cfg.pointing_roll_deg))
+        return chain
+
+    def with_roll_range(self, lower: float, upper: float) -> ArmChain:
+        """The same arm with its last joint (wrist roll) kept in [lower, upper] rad, within its real limits."""
+        lo, hi = self.lower.copy(), self.upper.copy()
+        lo[-1], hi[-1] = max(lo[-1], lower), min(hi[-1], upper)
+        return ArmChain(self.names, self._origins, self._axes, lo, hi, self.tool_offset)
 
     @property
     def model(self) -> _core.ArmModel:

@@ -79,3 +79,10 @@ def _seed_from(rng: np.random.Generator | int | None) -> int:
     if isinstance(rng, np.random.Generator):
         return int(rng.integers(0, 2**63))
     return int(rng)
+
+
+def solve_pointing_ik(chain: ArmChain, target_position: np.ndarray, q_seed: np.ndarray, axis: np.ndarray,
+                      **kwargs) -> IKResult:
+    """Point the gripper along `axis` at `target_position`, the right way up: wrist roll stays in
+    robot.yaml's arm.pointing_roll (any roll if that is null). Other options as in solve_ik."""
+    return solve_ik(chain.pointing, target_position, q_seed, target_axis=axis, **kwargs)

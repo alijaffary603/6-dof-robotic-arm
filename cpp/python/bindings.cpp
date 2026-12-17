@@ -463,7 +463,8 @@ PYBIND11_MODULE(_core, m) {
   // ---- Stage 6: the fixed-rate C++ loop (no Python inside it)
 
   py::class_<rac::OfferTask>(m, "OfferTask")
-      .def(py::init<double, double, int>(), "perception_timeout"_a, "standoff"_a = 0.12, "ik_iterations"_a = 30);
+      .def(py::init<double, double, int, std::optional<rac::ArmModel>>(), "perception_timeout"_a,
+           "standoff"_a = 0.12, "ik_iterations"_a = 30, "ik_model"_a = py::none());
 
   py::class_<rac::Esp32Hardware>(m, "Esp32Hardware")
       .def(py::init([](const std::string& port, int baud, const std::vector<int>& zero_raw,

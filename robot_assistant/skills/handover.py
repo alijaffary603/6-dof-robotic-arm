@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..kinematics import ArmChain, IKResult, solve_ik
+from ..kinematics import ArmChain, IKResult, solve_pointing_ik
 from ..safety import HumanObservation, SafetyShield, ShieldDecision
 
 
@@ -108,7 +108,7 @@ class ScriptedHandover:
             return None
         target, axis = offer_pose(hand.points[0], self.standoff)
         # Seed IK with the reference so consecutive solutions stay close (smooth tracking).
-        ik = solve_ik(self.chain, target, q_ref, target_axis=axis, max_iterations=self.ik_iterations)
+        ik = solve_pointing_ik(self.chain, target, q_ref, axis, max_iterations=self.ik_iterations)
         # Even an unconverged IK result moves toward the target; later stages bound the step.
         return Proposal(ik.q, target, ik)
 

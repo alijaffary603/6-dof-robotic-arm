@@ -46,8 +46,14 @@ arm:
   # END GENERATED
 
   # Ready pose: upper arm leaning back, forearm reaching forward over it, gripper level and
-  # pointing at the person. Tool at about (0.18, 0.01, 0.24) m.
-  home: [0, 70, -125, -35, 0]
+  # pointing at the person, jaws flat with the gripper's servo box on top. Tool at about (0.18, 0.00, 0.23) m.
+  home: [0, 70, -125, -35, -90]
+
+  # Wrist roll while the gripper points at something (a hand, a tool in the rack). Roll barely changes where
+  # the gripper points, so without a range the IK lets it drift, and the servo box can end up underneath.
+  # -90 = jaws flat, box on top; +90 = box underneath; 0 or 180 = jaws open up and down. null = any roll.
+  # Not a joint limit: teleop and the calibration zero pose are unaffected.
+  pointing_roll: [-98, -82]
 
   # Cap on how fast any single joint may turn (deg/s). The ST3215 can do ~270 deg/s unloaded.
   max_joint_speed: 90
@@ -113,7 +119,7 @@ faults:                      # fault monitor thresholds: any of these -> Fault, 
 
 # Tool rack: where each tool waits. Reachable spots are limited on this arm: this one was found (with
 # the old 21.5 cm gripper) by searching grasp + approach + lift-out poses. Re-checked with the new 17.2 cm
-# gripper (2026-12-12): every pose on the path is reachable, 24.7 deg inside every joint limit (elbow).
+# gripper (2026-12-12): every pose on the path is reachable, 25 deg inside every joint limit (elbow).
 # The rack holds the tool tilted 20 deg down, handle pointing outward. Measure the real rack.
 tools:
   screwdriver:

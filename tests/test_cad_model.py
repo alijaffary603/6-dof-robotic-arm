@@ -4,10 +4,12 @@ import mujoco
 import numpy as np
 import pytest
 
+from robot_assistant.control import ControlCore, RobotEvent, RobotState
 from robot_assistant.hardware import SimArm
 from robot_assistant.safety import HumanObservation, SafetyShield
 from robot_assistant.sim.cad_model import PAD_MESHES, derive_kinematics
 from robot_assistant.sim.hand_paths import SyntheticHandPath
+from robot_assistant.sim.scenarios import make_controller
 from robot_assistant.skills import RecklessController, ScriptedHandover
 
 from .test_handover_sim import _assert_never_closes_in_inside_stop_zone, _closest_actual, _run
@@ -125,3 +127,52 @@ def test_shield_stops_a_reckless_policy_on_the_real_arm(real_cfg):
     _assert_never_closes_in_inside_stop_zone(real_cfg, shield, log, require_entry=False)
     closest = _closest_actual(shield, log)
     assert 0.95 * real_cfg.safety.stop_distance < closest < 1.2 * real_cfg.safety.stop_distance
+
+
+def _degrees_from_upright(arm) -> float:
+    """How far the gripper is turned about its own pointing axis from "servo box straight up":
+    0 = box on top, 180 = box underneath. Tilting the gripper up or down doesn't change it."""
+    m, d = arm.model, arm.data
+    box = [i for i in range(m.ngeom) if m.geom_dataid[i] == m.mesh("STS3215_body").id
+           and m.body(m.geom_bodyid[i]).name == "gripper"]
+    assert len(box) == 1
+    tool = d.site("tool")
+    forward = tool.xmat.reshape(3, 3)[:, 2]
+    side, up = (v - (v @ forward) * forward for v in (d.geom_xpos[box[0]] - tool.xpos, np.array([0.0, 0.0, 1.0])))
+    return float(np.degrees(np.arccos(np.clip(side @ up / (np.linalg.norm(side) * np.linalg.norm(up)), -1, 1))))
+
+
+def test_gripper_servo_box_is_on_top_at_home(arm):
+    arm.reset()
+    mujoco.mj_forward(arm.model, arm.data)
+    assert _degrees_from_upright(arm) < 5
+
+
+@pytest.mark.parametrize("name", ["follow", "predictive"])
+def test_gripper_stays_the_right_way_up_while_following(real_cfg, name):
+    """Wrist roll barely changes where the gripper points, so without arm.pointing_roll it drifted all the
+    way round and the servo box ended up underneath."""
+    rng = np.random.default_rng(0)
+    for _ in range(8):
+        center = (rng.uniform(0.34, 0.50), rng.uniform(-0.2, 0.2), rng.uniform(0.15, 0.35))
+        arm = SimArm(real_cfg)
+        core = ControlCore(real_cfg, arm.chain, make_controller(name, real_cfg, arm.chain), 0.02)
+        core.request(RobotEvent.ENABLE)
+        core.request(RobotEvent.START)
+        path = SyntheticHandPath(center=center, lunge_every=6.0)
+        while arm.time < 10.0:
+            now = arm.time
+            out = core.update(now, arm.measure(now), HumanObservation(points=[path.position(now)], timestamp=now))
+            arm.set_torque(out.torque)
+            arm.command(out.q_command)
+            arm.advance(0.02)
+            assert _degrees_from_upright(arm) < 20, f"hand around {np.round(center, 2)}, t = {now:.1f} s"
+        assert core.state == RobotState.ACTIVE
+
+
+def test_pointing_roll_is_not_a_joint_limit(real_cfg):
+    chain = real_cfg.chain()
+    np.testing.assert_allclose(np.degrees([chain.lower[-1], chain.upper[-1]]), real_cfg.joints[-1].limits_deg)
+    np.testing.assert_allclose(np.degrees([chain.pointing.lower[-1], chain.pointing.upper[-1]]),
+                               real_cfg.pointing_roll_deg)
+    np.testing.assert_allclose(chain.pointing.lower[:-1], chain.lower[:-1])
