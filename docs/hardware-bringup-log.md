@@ -52,3 +52,26 @@ Sources: [General Driver for Robots](https://www.waveshare.com/wiki/General_Driv
   battery → fuse → board → servo path. Next: balance charge to 12.6 V, check the connectors, measure
   pack vs servo-reported voltage under load with a multimeter.
 - On Windows the 50 Hz loop's ticks started up to ~52 ms late (timer resolution); not yet fixed.
+
+## 2026-12-20: claw servo ID clash, wrist calibration, keyboard joint mode, false over-temperature stops
+
+- **Yaw (ID 1) stopped answering** once the claw was attached. A bus scan found only 4 servos. Cause: the
+  claw's new ST3215 still had the factory ID 1, so its replies collided with yaw's. Fixed with
+  `general_driver_setup` (`SET 6`, claw servo alone on the bus); after a power cycle the scan found 6 servos.
+  The arm firmware still drives IDs 1–5 (`gripper: null`); the claw servo is not configured yet.
+- **Wrist pitch and wrist roll calibrated** with the claw on: both direction −1 (wrist roll is no longer a
+  placeholder). Zero check afterwards, arm straight up: yaw −0.4°, shoulder 3.2°, elbow −6.1°, wrist pitch −6.5°.
+  Wrist roll read 88° (claw probably not turned to its zero at the time): recheck it.
+- **Keyboard teleop now starts in joint mode**, one key pair per joint (q/a yaw, w/s shoulder, e/d elbow,
+  r/f wrist pitch, t/g wrist roll); Esc quits; m switches to tool mode.
+- **The arm stopped with `over_temperature` three times while driving**, with every servo at 29–37 °C
+  just before and after (1,100 readings per servo, none above 47 °C in the logged telemetry). A session
+  log showed the stop came from the board (`extra_faults` 64 = board over-temperature), so the ESP32 saw a
+  bad reading the laptop never received. Most likely garbled sync-read replies while the motors run
+  (both stops happened only with torque on). Fix: temperature and voltage now have to be out of range
+  for 5 readings in a row, after a good reading, on both the laptop (`faults.slow_fault_cycles`) and the
+  board (`BoardConfig::slow_fault_cycles`). A flat battery at startup still blocks enabling. Flashed;
+  **not yet tested on the arm.** If it still stops, log the board's raw sync-read replies to find the
+  corruption itself.
+- On Windows the C++ test suite needs `/D_USE_MATH_DEFINES` (`M_PI`), and `test_no_alloc` uses
+  `posix_memalign`, so `cmake --preset debug` doesn't build here; `rac_tests` passes (98) in a separate build.

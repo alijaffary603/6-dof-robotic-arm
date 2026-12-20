@@ -30,8 +30,8 @@ uint16_t BoardLogic::active_causes() const {
   for (uint8_t i = 0; i < cfg_.count; ++i) {
     if (misses_[i] >= cfg_.missing_cycles) causes |= board_fault::kServoMissing;
     if (!(last_[i].flags & kServoValid)) continue;
-    if (last_[i].voltage_dv < cfg_.min_voltage_dv) causes |= board_fault::kUnderVoltage;
-    if (last_[i].temperature_c > cfg_.max_temperature_c) causes |= board_fault::kOverTemperature;
+    if (slow_tripped(low_[i], low_ok_[i])) causes |= board_fault::kUnderVoltage;
+    if (slow_tripped(hot_[i], hot_ok_[i])) causes |= board_fault::kOverTemperature;
   }
   return causes;
 }
@@ -129,12 +129,23 @@ size_t BoardLogic::on_frame(const uint8_t* payload, size_t n, uint32_t now_ms, u
   }
 }
 
+bool BoardLogic::slow_tripped(uint8_t in_a_row, bool seen_ok) const {
+  const uint8_t persist = cfg_.slow_fault_cycles > 1 ? cfg_.slow_fault_cycles : 1;
+  return in_a_row >= persist || (in_a_row > 0 && !seen_ok);
+}
+
 void BoardLogic::on_cycle(const ServoTelemetry* readings, uint8_t count, bool soft_stop, uint32_t now_ms) {
   soft_stop_ = soft_stop;
   for (uint8_t i = 0; i < cfg_.count && i < count; ++i) {
     if (readings[i].flags & kServoValid) {
       last_[i] = readings[i];
       misses_[i] = 0;
+      const bool hot = readings[i].temperature_c > cfg_.max_temperature_c;
+      const bool low = readings[i].voltage_dv < cfg_.min_voltage_dv;
+      hot_[i] = hot ? static_cast<uint8_t>(hot_[i] < 255 ? hot_[i] + 1 : 255) : 0;
+      low_[i] = low ? static_cast<uint8_t>(low_[i] < 255 ? low_[i] + 1 : 255) : 0;
+      hot_ok_[i] = hot_ok_[i] || !hot;
+      low_ok_[i] = low_ok_[i] || !low;
     } else {
       last_[i].flags = static_cast<uint8_t>(last_[i].flags & ~kServoValid);
       if (misses_[i] < 255) ++misses_[i];

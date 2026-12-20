@@ -196,8 +196,8 @@ TEST(BoardLogic, MissingServoLowVoltageAndHeatHold) {
   };
   const Case cases[] = {
       {[](ServoTelemetry& s) { s.flags = 0; }, board_fault::kServoMissing, 6},
-      {[](ServoTelemetry& s) { s.voltage_dv = 90; }, board_fault::kUnderVoltage, 1},
-      {[](ServoTelemetry& s) { s.temperature_c = 80; }, board_fault::kOverTemperature, 1},
+      {[](ServoTelemetry& s) { s.voltage_dv = 90; }, board_fault::kUnderVoltage, 5},  // slow_fault_cycles
+      {[](ServoTelemetry& s) { s.temperature_c = 80; }, board_fault::kOverTemperature, 5},
   };
   for (const Case& c : cases) {
     Bench b;
@@ -212,6 +212,37 @@ TEST(BoardLogic, MissingServoLowVoltageAndHeatHold) {
     EXPECT_EQ(b.board.state(), BoardState::kHolding) << c.bit;
     EXPECT_TRUE(b.board.faults() & c.bit) << c.bit;
   }
+}
+
+TEST(BoardLogic, OneGarbledTemperatureOrVoltageReadingDoesNotHold) {
+  // On the real arm a single bad reply read over 70 C from servos at 30 C, and the board stopped the arm.
+  Bench b;
+  b.cycle();
+  b.send(MsgType::kEnable);
+  PositionsMsg m = b.goals(2000);
+  for (int glitch = 0; glitch < 3; ++glitch) {
+    const ServoTelemetry hot = b.servos[2], low = b.servos[1];
+    b.servos[2].temperature_c = 200;
+    b.servos[1].voltage_dv = 20;
+    b.send(MsgType::kPositions, &m);
+    b.cycle();
+    b.servos[2] = hot;
+    b.servos[1] = low;
+    m = b.goals(2000);
+    b.send(MsgType::kPositions, &m);
+    b.cycle();
+    m = b.goals(2000);
+  }
+  EXPECT_EQ(b.board.state(), BoardState::kFollowing);
+  EXPECT_EQ(b.board.faults(), 0u);
+}
+
+TEST(BoardLogic, FlatBatteryFromTheFirstReadingRefusesEnable) {
+  Bench b;
+  for (auto& s : b.servos) s.voltage_dv = 80;
+  b.cycle();
+  b.send(MsgType::kEnable);
+  EXPECT_EQ(b.board.state(), BoardState::kDisabled);
 }
 
 TEST(BoardLogic, OneMissedReplyIsNotAMissingServo) {

@@ -30,6 +30,10 @@ struct BoardConfig {
   uint8_t missing_cycles = 5;           ///< bus cycles without a reply before a servo counts as missing
   uint8_t min_voltage_dv = 100;         ///< hold below this (the laptop's own limit is stricter)
   uint8_t max_temperature_c = 70;
+  /// Temperature and voltage change slowly: once a servo has given a good reading, they must be out of range
+  /// this many bus cycles in a row before the board holds. On the real arm a single garbled reply read over
+  /// 70 C from servos at 30 C and stopped the arm. Out of range before any good reading still counts at once.
+  uint8_t slow_fault_cycles = 5;
   uint8_t firmware_major = 1;
   uint8_t firmware_minor = 0;
 };
@@ -82,6 +86,10 @@ class BoardLogic {
   bool goals_dirty_ = false;
   ServoTelemetry last_[kMaxServos] = {};
   uint8_t misses_[kMaxServos] = {};
+  // Per servo: consecutive valid readings too hot / too low, and whether one was in range yet.
+  uint8_t hot_[kMaxServos] = {}, low_[kMaxServos] = {};
+  bool hot_ok_[kMaxServos] = {}, low_ok_[kMaxServos] = {};
+  bool slow_tripped(uint8_t in_a_row, bool seen_ok) const;
   bool have_readings_ = false;
   bool soft_stop_ = false;
   uint16_t last_seq_ = 0;

@@ -17,9 +17,10 @@ and starts by itself.
 it handle-first, lets go when the person pulls on it, and goes home. In the sim a scripted person
 reaches for it and takes it.
 
---task keyboard drives the arm from the keyboard (robot_assistant/skills/teleop.py): w/s a/d r/f move
-the tool, m switches to single joints (1-5 pick, +/- move), o/c open/close the gripper, space stops.
-The state keys become CAPITALS there (E S H R X D A), since the letters move the arm. With
+--task keyboard drives the arm from the keyboard (robot_assistant/skills/teleop.py). It starts in joint
+mode, one key pair per joint: q/a yaw, w/s shoulder, e/d elbow, r/f wrist pitch, t/g wrist roll. m switches
+to tool mode (w/s a/d r/f move the tool in straight lines), o/c open/close the gripper, space stops, Esc
+quits (q turns the base). The state keys become CAPITALS there (E S H R X D A), since the letters move the arm. With
 --hand none the shield sees no person and limits the arm to its blind crawl (5 cm/s): the safe way to
 make the real arm's first moves.
 
@@ -56,12 +57,13 @@ from robot_assistant.control import ControlCore, RobotEvent, RobotState
 from robot_assistant.safety import HumanObservation
 from robot_assistant.sim.hand_paths import SyntheticHandPath
 from robot_assistant.skills import ScriptedHandover
-from robot_assistant.skills.teleop import MOVES
+from robot_assistant.skills.teleop import DRIVE_KEYS
 
 DT = 0.02
 STATE_KEYS = {"e": RobotEvent.ENABLE, "s": RobotEvent.START, "h": RobotEvent.HOLD, "r": RobotEvent.RESUME,
         "x": RobotEvent.STOP, "d": RobotEvent.DISABLE, "a": RobotEvent.ACKNOWLEDGE}
 DISABLE_CONFIRM_S = 3.0
+ESC = "\x1b"  # quits keyboard mode, where q turns the base
 
 
 class DisableConfirm:
@@ -211,7 +213,7 @@ def main() -> None:
         elif args.task == "keyboard":
             from robot_assistant.skills.teleop import KeyboardTeleop
 
-            task = teleop = KeyboardTeleop(arm.chain, cfg.safety, cfg.joint_names)
+            task = teleop = KeyboardTeleop(arm.chain, cfg.safety, cfg.joint_names, mode="joint")
         elif args.task == "handover":
             from robot_assistant.skills.handover_task import HandoverTask
 
@@ -267,8 +269,8 @@ def main() -> None:
             core.request(RobotEvent.ENABLE)
         if teleop is not None:
             print("keys: E enable · S start · H hold · R resume · X stop · D then y disable · A acknowledge · "
-                  "q quit\n      w/s a/d r/f move the tool · m tool/joint mode · 1-5 joint · +/- jog · "
-                  "o/c gripper · space stop")
+                  "Esc quit\n      joints: q/a yaw · w/s shoulder · e/d elbow · r/f wrist pitch · t/g wrist roll"
+                  "\n      m tool mode (w/s a/d r/f move the tool) · o/c gripper · space stop")
         else:
             print("keys: e enable · s start · h hold · r resume · x stop · d then y disable · a acknowledge · "
                   "q quit" + (f" · t hand me the {tool_name}" if handover is not None else "")
@@ -303,13 +305,13 @@ def main() -> None:
             if args.seconds is not None and now - t0 >= args.seconds:
                 break
             key = keyboard.key()
-            if key in ("q", "Q"):
+            if key == ESC or (teleop is None and key in ("q", "Q")):  # q turns the base in keyboard mode
                 break
             event = None
             if key is not None and teleop is not None:
                 if not teleop.handle_key(key) and key.isupper():
                     event = STATE_KEYS.get(key.lower())  # capitals: the letters drive the arm
-                    if key.lower() in MOVES and event in (None, RobotEvent.DISABLE):
+                    if key.lower() in DRIVE_KEYS and event in (None, RobotEvent.DISABLE):
                         print(f"\n[{now - t0:6.2f} s] {key} is a capital: is Caps Lock on? (the moves are lowercase)")
             elif key is not None:
                 if voice is not None and key == "v":

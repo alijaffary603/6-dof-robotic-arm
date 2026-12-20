@@ -144,12 +144,62 @@ TEST_F(FaultMonitorTest, ServoHealthLimits) {
       {[](ServoReading& s) { s.voltage_v = 13.5; }, fault::kOverVoltage},
       {[](ServoReading& s) { s.status = 0x04; }, fault::kServoError},
   };
-  for (const Case& c : cases) {
+  for (const Case& c : cases) {  // out of range from the very first reading: counts at once
     FaultMonitor fresh(limits, JointVector::Constant(kDof, -1.5), JointVector::Constant(kDof, 1.5));
     Measurement m = healthy(0.0);
     c.mutate(joint(m, 0));
     EXPECT_EQ(fresh.check(m, nullptr, 0.0).mask, c.expected) << fault::name(c.expected);
   }
+}
+
+TEST_F(FaultMonitorTest, OneGarbledTemperatureOrVoltageReadingIsNotAFault) {
+  // On the real arm a single bad reply read over 65 C from servos sitting at 30 C, and stopped the arm.
+  double t = 0.0;
+  EXPECT_FALSE(monitor.check(healthy(t), nullptr, t).any());  // good readings first
+  t += 0.01;
+  for (int glitch = 0; glitch < 3; ++glitch) {
+    Measurement m = healthy(t);
+    joint(m, 1).temperature_c = 120.0;
+    joint(m, 2).voltage_v = 3.0;
+    joint(m, 3).voltage_v = 20.0;
+    EXPECT_FALSE(monitor.check(m, nullptr, t).any()) << "glitch " << glitch;
+    t += 0.01;
+    EXPECT_FALSE(monitor.check(healthy(t), nullptr, t).any());  // a good reading in between resets the count
+    t += 0.01;
+  }
+}
+
+TEST_F(FaultMonitorTest, TemperatureOrVoltageOutOfRangeForSeveralReadingsIsAFault) {
+  EXPECT_FALSE(monitor.check(healthy(0.0), nullptr, 0.0).any());
+  double t = 0.01;
+  for (int k = 1; k <= limits.slow_fault_cycles; ++k, t += 0.01) {
+    Measurement m = healthy(t);
+    joint(m, 4).temperature_c = 70.0;
+    const FaultReport r = monitor.check(m, nullptr, t);
+    EXPECT_EQ(r.mask, k < limits.slow_fault_cycles ? 0u : fault::kOverTemperature) << "reading " << k;
+  }
+  // The same measurement checked again (no new reading) doesn't count twice.
+  FaultMonitor other(limits, JointVector::Constant(kDof, -1.5), JointVector::Constant(kDof, 1.5));
+  EXPECT_FALSE(other.check(healthy(0.5), nullptr, 0.5).any());
+  Measurement same = healthy(1.0);
+  joint(same, 0).voltage_v = 9.0;
+  for (int k = 0; k < 2 * limits.slow_fault_cycles; ++k) EXPECT_FALSE(other.check(same, nullptr, 1.0).any());
+}
+
+TEST_F(FaultMonitorTest, FlatBatteryFromTheStartCountsAtOnceSoEnablingIsRefused) {
+  Measurement m = healthy(0.0);
+  for (int i = 0; i < kDof; ++i) joint(m, i).voltage_v = 9.0;
+  EXPECT_TRUE(monitor.check(m, nullptr, 0.0).mask & fault::kUnderVoltage);
+  monitor.reset();  // after a reset it has no good reading again
+  EXPECT_TRUE(monitor.check(healthy(0.01), nullptr, 0.01).mask == 0u);
+}
+
+TEST_F(FaultMonitorTest, SlowFaultCyclesOfOneCountsTheFirstReading) {
+  limits.slow_fault_cycles = 1;
+  FaultMonitor immediate(limits, JointVector::Constant(kDof, -1.5), JointVector::Constant(kDof, 1.5));
+  Measurement m = healthy(0.0);
+  joint(m, 0).temperature_c = 70.0;
+  EXPECT_EQ(immediate.check(m, nullptr, 0.0).mask, fault::kOverTemperature);
 }
 
 TEST_F(FaultMonitorTest, ServoStatusBitsCanBeMasked) {

@@ -115,6 +115,8 @@ faults:                      # fault monitor thresholds: any of these -> Fault, 
                              # pack, 10.4-10.6 V reported), so 10.5 V would fault on a healthy pack. PROVISIONAL:
                              # measure pack vs servo voltage with a multimeter, then set this to 10.5 minus that gap.
   max_voltage: 12.9          # V: a full 3S pack is 12.6 V
+  slow_fault_cycles: 5       # temperature and voltage must be out of range this many readings in a row (0.1 s at
+                             # 50 Hz): on the real arm one garbled reply read 65+ C on servos sitting at 30 C
   servo_status_mask: 0xFF    # which ST3215 status bits count as errors (check on hardware)
 
 # Tool rack: where each tool waits. Reachable spots are limited on this arm: this one was found (with
@@ -151,16 +153,14 @@ handover:
   grab_hold_time: 0.15       # s the pull has to last
 
 # Bus servos, by joint. IDs follow firmware/README.md. Yaw, shoulder, elbow and wrist_pitch
-# were measured in a guided pass on 2026-12-16 (COM6); verify their zero readings after a
-# servo power cycle.
-# wrist_roll is a PLACEHOLDER, not measured: the claw isn't attached yet, so its zero and
-# direction don't matter. Once the claw is on, run scripts/calibrate_servos.py and re-flash.
+# were measured in a guided pass on 2026-12-16 (COM6); wrist_pitch and wrist_roll again on
+# 2026-12-20 with the claw attached. Verify zero readings after a servo power cycle.
 servos:
   yaw:         {id: 1, zero: 2048, direction: -1}
   shoulder:    {id: 2, zero: 2048, direction: -1}
   elbow:       {id: 3, zero: 2048, direction: -1}
   wrist_pitch: {id: 4, zero: 2048, direction: -1}
-  wrist_roll:  {id: 5, zero: 2048, direction: -1}  # PLACEHOLDER: not calibrated (no claw yet)
+  wrist_roll:  {id: 5, zero: 2048, direction: -1}
   gripper: null              # gripper being redesigned: the board drives the 5 arm joints only. When it's back:
                              # gripper: {id: 6, open: null, closed: null}   then calibrate it and re-flash.
 

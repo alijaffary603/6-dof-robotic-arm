@@ -59,7 +59,7 @@ def test_keyboard_mode_sees_every_key_press():
                             text=True)
     os.close(slave)
     try:
-        for delay, keys in ((2.0, "S"), (0.6, "wwww"), (1.5, "q")):
+        for delay, keys in ((2.0, "S"), (0.3, "m"), (0.6, "wwww"), (1.5, "\x1b")):  # m: tool mode; Esc quits
             time.sleep(delay)
             os.write(master, keys.encode())
         out, err = proc.communicate(timeout=30)
@@ -145,7 +145,7 @@ def test_caps_lock_in_keyboard_mode_asks_instead_of_dropping_the_arm():
                             text=True)
     os.close(slave)
     try:
-        for delay, keys in ((2.0, "S"), (0.6, "X"), (0.6, "DDD"), (0.5, "W"), (0.5, "D"), (0.3, "y"), (1.0, "q")):
+        for delay, keys in ((2.0, "S"), (0.6, "X"), (0.6, "DDD"), (0.5, "W"), (0.5, "D"), (0.3, "y"), (1.0, "\x1b")):
             time.sleep(delay)
             os.write(master, keys.encode())
         out, err = proc.communicate(timeout=30)

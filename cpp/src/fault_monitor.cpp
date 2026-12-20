@@ -56,6 +56,15 @@ FaultMonitor::FaultMonitor(const FaultLimits& limits, const JointVector& lower, 
 void FaultMonitor::reset() {
   have_previous_ = false;
   misses_.fill(0);
+  hot_.fill(Slow{});
+  low_.fill(Slow{});
+  high_.fill(Slow{});
+}
+
+bool FaultMonitor::Slow::update(bool out_of_range) {
+  in_a_row = out_of_range ? in_a_row + 1 : 0;
+  if (!out_of_range) seen_ok = true;
+  return out_of_range;
 }
 
 FaultReport FaultMonitor::check(const Measurement& m, const JointVector* q_reference, double now) {
@@ -98,10 +107,16 @@ FaultReport FaultMonitor::check(const Measurement& m, const JointVector* q_refer
     if (q_reference != nullptr && std::abs(s.position - (*q_reference)[i]) > limits_.max_tracking_error) {
       flag(i, fault::kTracking);
     }
-    if (s.temperature_c > limits_.max_temperature_c) flag(i, fault::kOverTemperature);
+    if (fresh) {  // slow quantities: count readings in a row, so a single garbled reply doesn't trip a fault
+      hot_[k].update(s.temperature_c > limits_.max_temperature_c);
+      low_[k].update(s.voltage_v < limits_.min_voltage_v);
+      high_[k].update(s.voltage_v > limits_.max_voltage_v);
+    }
+    const int persist = limits_.slow_fault_cycles > 1 ? limits_.slow_fault_cycles : 1;
+    if (hot_[k].tripped(persist)) flag(i, fault::kOverTemperature);
     if (std::abs(s.current_a) > limits_.max_current_a) flag(i, fault::kOverCurrent);
-    if (s.voltage_v < limits_.min_voltage_v) flag(i, fault::kUnderVoltage);
-    if (s.voltage_v > limits_.max_voltage_v) flag(i, fault::kOverVoltage);
+    if (low_[k].tripped(persist)) flag(i, fault::kUnderVoltage);
+    if (high_[k].tripped(persist)) flag(i, fault::kOverVoltage);
     if ((s.status & limits_.servo_status_mask) != 0) flag(i, fault::kServoError);
   }
 

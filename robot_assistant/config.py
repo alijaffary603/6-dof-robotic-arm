@@ -139,6 +139,7 @@ class FaultConfig:
     max_current_a: float = 2.0
     min_voltage: float = 10.5  # 3.5 V per cell on the 3S LiPo
     max_voltage: float = 12.9
+    slow_fault_cycles: int = 5  # temperature/voltage readings out of range in a row before they count
     servo_status_mask: int = 0xFF  # which ST3215 status bits count as errors (verify on hardware)
 
 
@@ -368,7 +369,7 @@ def _renamed(section: dict | None, names: dict[str, str]) -> dict:
 
 
 def _faults(section: dict | None) -> FaultConfig:
-    integers = {"missing_cycles", "servo_status_mask"}
+    integers = {"missing_cycles", "slow_fault_cycles", "servo_status_mask"}
     return FaultConfig(**{k: int(v) if k in integers else float(v)
                           for k, v in _renamed(section, FAULT_KEYS).items()})
 

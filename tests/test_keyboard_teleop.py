@@ -9,16 +9,16 @@ import pytest
 from robot_assistant.control import ControlCore, RobotEvent, RobotState
 from robot_assistant.hardware import SimArm
 from robot_assistant.safety import HumanObservation
-from robot_assistant.skills.teleop import MAX_LEAD, KeyboardTeleop
+from robot_assistant.skills.teleop import JOINT_KEYS, MAX_LEAD, KeyboardTeleop
 
 DT = 0.02
 
 
 class Rig:
-    def __init__(self, cfg, palm=None):
+    def __init__(self, cfg, palm=None, mode="cartesian"):
         self.cfg, self.palm = cfg, palm
         self.arm = SimArm(cfg)
-        self.teleop = KeyboardTeleop(self.arm.chain, cfg.safety, cfg.joint_names)
+        self.teleop = KeyboardTeleop(self.arm.chain, cfg.safety, cfg.joint_names, mode=mode)
         self.core = ControlCore(cfg, self.arm.chain, self.teleop, DT)
         self.log = []  # (output, tool position measured)
 
@@ -82,6 +82,29 @@ def test_joint_mode_moves_only_the_picked_joint(real_cfg):
     dq = np.degrees(rig.arm.joint_positions() - q0)
     assert dq[2] == pytest.approx(-9.0, abs=1.0)
     assert np.max(np.abs(np.delete(dq, 2))) < 0.5
+
+
+@pytest.mark.parametrize("key", sorted(JOINT_KEYS))
+def test_each_joint_key_turns_only_its_joint_the_stated_way(real_cfg, key):
+    """Joint mode, one key pair per joint (q/a yaw, w/s shoulder, e/d elbow, r/f wrist pitch, t/g roll)."""
+    joint, sign = JOINT_KEYS[key]
+    rig = Rig(real_cfg, mode="joint").started()
+    q0 = rig.arm.joint_positions()
+    rig.press(key, times=2)  # 6 deg
+    rig.run(3.0)
+    dq = np.degrees(rig.arm.joint_positions() - q0)
+    assert dq[joint] == pytest.approx(6.0 * sign, abs=1.0)
+    assert np.max(np.abs(np.delete(dq, joint))) < 0.5
+
+
+def test_joint_keys_pair_up_opposite_ways_and_leave_capitals_to_the_runner(real_cfg):
+    pairs = ["qa", "ws", "ed", "rf", "tg"]
+    for i, (up, down) in enumerate(pairs):
+        assert JOINT_KEYS[up][0] == JOINT_KEYS[down][0] == i
+        assert JOINT_KEYS[up][1] == -JOINT_KEYS[down][1]
+    teleop = KeyboardTeleop(real_cfg.chain(), real_cfg.safety, real_cfg.joint_names, mode="joint")
+    for capital in "QWERTASDFGHX":  # E S R A D X H are state keys: with Caps Lock they must not move a joint
+        assert not teleop.handle_key(capital)
 
 
 def test_gripper_keys_open_and_close_it(real_cfg):

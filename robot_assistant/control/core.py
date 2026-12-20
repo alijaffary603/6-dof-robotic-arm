@@ -110,6 +110,7 @@ def fault_limits(cfg: RobotConfig) -> _core.FaultLimits:
     limits.max_current_a = f.max_current_a
     limits.min_voltage_v = f.min_voltage
     limits.max_voltage_v = f.max_voltage
+    limits.slow_fault_cycles = f.slow_fault_cycles
     limits.servo_status_mask = f.servo_status_mask
     return limits
 

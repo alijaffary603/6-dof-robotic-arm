@@ -5,13 +5,23 @@ It is a Task like ScriptedHandover: it only PROPOSES where to go. ControlCore st
 is the safe way to do first motion on the real arm: with no person in view the shield limits the arm
 to the blind crawl speed (5 cm/s).
 
-Keys (one press = one step; hold a key to repeat):
+Keys (one press = one step; hold a key to repeat).
+
+Joint mode: one key pair per joint, top row and the key below it turn it opposite ways:
+    q / a    yaw (base)     counter-clockwise / clockwise, seen from above
+    w / s    shoulder       lean forward / back
+    e / d    elbow          fold forward / back
+    r / f    wrist pitch    tilt forward / back
+    t / g    wrist roll     counter-clockwise / clockwise, seen from above
+    1 .. 5 then + / -  also move one joint (also = and _)
+
+Tool (cartesian) mode: the tool moves in straight lines, in the robot's own frame:
     w / s    tool forward / back   (robot +x / -x)
     a / d    tool left / right     (robot +y / -y)
     r / f    tool up / down        (robot +z / -z)
-    m        switch between moving the tool (cartesian) and single joints (joint)
-    1 .. 5   pick a joint (joint mode)
-    + / -    move the picked joint (also = and _)
+
+Both modes:
+    m        switch between joint mode and tool mode
     o / c    open / close the gripper
     space    stop: forget the target, hold where the arm is
 
@@ -40,14 +50,23 @@ RESYNC_AFTER = 0.2  # s without being asked: the task was paused, so start again
 
 MOVES = {"w": (1, 0, 0), "s": (-1, 0, 0), "a": (0, 1, 0), "d": (0, -1, 0), "r": (0, 0, 1), "f": (0, 0, -1)}
 JOG = {"+": 1, "=": 1, "-": -1, "_": -1}
-KEYS = set(MOVES) | set(JOG) | set("12345mocMOC ")
+# Joint mode: key -> (joint index, sign). Joint angles grow with the base turning counter-clockwise and the
+# shoulder, elbow and wrist tilting back (see ZERO/TEST_MOVE in scripts/calibrate_servos.py), so the top row
+# turns the base and roll counter-clockwise and leans the pitch joints forward.
+JOINT_KEYS = {"q": (0, 1), "a": (0, -1), "w": (1, -1), "s": (1, 1), "e": (2, -1), "d": (2, 1),
+              "r": (3, -1), "f": (3, 1), "t": (4, 1), "g": (4, -1)}
+DRIVE_KEYS = set(MOVES) | set(JOINT_KEYS)  # lowercase letters that move the arm in some mode
+KEYS = DRIVE_KEYS | set(JOG) | set("12345mocMOC ")
 
 
 class KeyboardTeleop:
-    def __init__(self, chain: ArmChain, safety: SafetyConfig, joint_names: list[str], ik_iterations: int = 30):
+    def __init__(self, chain: ArmChain, safety: SafetyConfig, joint_names: list[str], ik_iterations: int = 30,
+                 mode: str = "cartesian"):
+        if mode not in ("cartesian", "joint"):
+            raise ValueError(f"mode must be 'cartesian' or 'joint', not {mode!r}")
         self.chain, self.safety, self.joint_names = chain, safety, list(joint_names)
         self.ik_iterations = ik_iterations
-        self.mode = "cartesian"
+        self.mode = mode
         self.joint = 0
         self.gripper = 1.0
         self._pos: np.ndarray | None = None  # cartesian target
@@ -80,6 +99,11 @@ class KeyboardTeleop:
         elif key in MOVES and self.mode == "cartesian":
             if self._ensure_targets():
                 self._pos = self._pos + CART_STEP * np.array(MOVES[key], dtype=float)
+        elif key in JOINT_KEYS and self.mode == "joint":
+            joint, sign = JOINT_KEYS[key]
+            if joint < len(self.joint_names) and self._ensure_targets():
+                self.joint = joint
+                self._q[joint] += sign * JOINT_STEP
         elif key in JOG and self.mode == "joint":
             if self._ensure_targets():
                 self._q[self.joint] += JOG[key] * JOINT_STEP

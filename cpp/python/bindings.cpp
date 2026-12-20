@@ -271,6 +271,7 @@ PYBIND11_MODULE(_core, m) {
       .def_readwrite("max_current_a", &rac::FaultLimits::max_current_a)
       .def_readwrite("min_voltage_v", &rac::FaultLimits::min_voltage_v)
       .def_readwrite("max_voltage_v", &rac::FaultLimits::max_voltage_v)
+      .def_readwrite("slow_fault_cycles", &rac::FaultLimits::slow_fault_cycles)
       .def_readwrite("servo_status_mask", &rac::FaultLimits::servo_status_mask);
 
   py::class_<rac::FaultReport>(m, "FaultReport")

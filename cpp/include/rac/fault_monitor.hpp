@@ -60,6 +60,11 @@ struct FaultLimits {
   double max_current_a = 2.0;
   double min_voltage_v = 10.5;
   double max_voltage_v = 12.9;
+  /// Temperature and voltage change slowly, so once a servo has given a good reading they must be out of range
+  /// this many fresh readings in a row before they count: one garbled reply (seen on the real arm) is not a
+  /// fault. 5 readings at 50 Hz is 0.1 s. Out of range before any good reading (a flat battery at startup) still
+  /// counts at once, so enabling is refused. Current, status bits and positions always count at once.
+  int slow_fault_cycles = 5;
   std::uint8_t servo_status_mask = 0xFF;  ///< which status bits count as errors (verify on hardware)
 };
 
@@ -87,6 +92,14 @@ class FaultMonitor {
   Measurement previous_{};
   bool have_previous_ = false;
   std::array<int, kMaxDof> misses_{};
+  // Per joint, for temperature / low voltage / high voltage (see FaultLimits::slow_fault_cycles).
+  struct Slow {
+    int in_a_row = 0;      ///< consecutive fresh readings out of range
+    bool seen_ok = false;  ///< has a fresh reading been in range yet
+    bool update(bool out_of_range);  ///< count one fresh reading
+    bool tripped(int persist) const { return in_a_row >= persist || (in_a_row > 0 && !seen_ok); }
+  };
+  std::array<Slow, kMaxDof> hot_{}, low_{}, high_{};
 };
 
 }  // namespace rac
