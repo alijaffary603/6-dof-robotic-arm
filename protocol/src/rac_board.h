@@ -24,6 +24,9 @@ struct BoardConfig {
   uint16_t min_raw[kMaxServos] = {};    ///< goal limits, raw ticks
   uint16_t max_raw[kMaxServos] = {};
   uint16_t speed_raw[kMaxServos] = {};  ///< per-servo speed cap the servo enforces itself (ticks/s)
+  /// Torque cap the servo enforces itself, 0.1 % of stall; 0 = leave the servo's setting. For the gripper, which
+  /// stalls whenever it holds something.
+  uint16_t torque_limit[kMaxServos] = {};
   bool calibrated = false;
   uint16_t config_hash = 0;
   uint32_t watchdog_ms = 200;

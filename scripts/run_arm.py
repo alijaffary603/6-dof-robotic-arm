@@ -19,7 +19,7 @@ reaches for it and takes it.
 
 --task keyboard drives the arm from the keyboard (robot_assistant/skills/teleop.py). It starts in joint
 mode, one key pair per joint: q/a yaw, w/s shoulder, e/d elbow, r/f wrist pitch, t/g wrist roll. m switches
-to tool mode (w/s a/d r/f move the tool in straight lines), o/c open/close the gripper, space stops, Esc
+to tool mode (w/s a/d r/f move the tool in straight lines), z/x open/close the gripper, space stops, Esc
 quits (q turns the base). The state keys become CAPITALS there (E S H R X D A), since the letters move the arm. With
 --hand none the shield sees no person and limits the arm to its blind crawl (5 cm/s): the safe way to
 make the real arm's first moves.
@@ -270,7 +270,7 @@ def main() -> None:
         if teleop is not None:
             print("keys: E enable · S start · H hold · R resume · X stop · D then y disable · A acknowledge · "
                   "Esc quit\n      joints: q/a yaw · w/s shoulder · e/d elbow · r/f wrist pitch · t/g wrist roll"
-                  "\n      m tool mode (w/s a/d r/f move the tool) · o/c gripper · space stop")
+                  "\n      m tool mode (w/s a/d r/f move the tool) · hold z open / x close gripper · space stop")
         else:
             print("keys: e enable · s start · h hold · r resume · x stop · d then y disable · a acknowledge · "
                   "q quit" + (f" · t hand me the {tool_name}" if handover is not None else "")

@@ -26,6 +26,7 @@ class BoardSettings:
     min_raw: list[int]
     max_raw: list[int]
     speed_raw: list[int]  # ticks/s
+    torque_limit: list[int]  # 0.1 % of stall torque; 0 = leave the servo's own setting
     calibrated: bool
     watchdog_ms: int = 200
     min_voltage_dv: int = 93  # firmware's own floor, as the servos report it; the laptop holds earlier (faults.min_voltage)
@@ -35,8 +36,8 @@ class BoardSettings:
     def config_hash(self) -> int:
         """CRC-16/CCITT-FALSE over everything the firmware enforces."""
         n = len(self.ids)
-        data = struct.pack(f"<B{n}B{n}H{n}H{n}HBHBB", n, *self.ids, *self.min_raw, *self.max_raw, *self.speed_raw,
-                           int(self.calibrated), self.watchdog_ms, self.min_voltage_dv, self.max_temperature_c)
+        data = struct.pack(f"<B{n}B{n}H{n}H{n}H{n}HBHBB", n, *self.ids, *self.min_raw, *self.max_raw, *self.speed_raw,
+                           *self.torque_limit, int(self.calibrated), self.watchdog_ms, self.min_voltage_dv, self.max_temperature_c)
         return binascii.crc_hqx(data, 0xFFFF)
 
 
@@ -56,10 +57,12 @@ def board_settings(cfg: RobotConfig) -> BoardSettings:
         else:
             lo.append(0)
             hi.append(RAW_MAX)
+    torque = [0] * len(ids)
     g = cfg.gripper_servo  # None: no gripper servo on the bus (the board then drives the arm joints only)
     if g is not None:
         names.append("gripper")
         ids.append(g.id)
+        torque.append(int(round(g.max_torque * 1000)))
         if g.calibrated:
             lo.append(int(min(g.open_raw, g.closed_raw)))
             hi.append(int(max(g.open_raw, g.closed_raw)))
@@ -67,7 +70,7 @@ def board_settings(cfg: RobotConfig) -> BoardSettings:
             lo.append(0)
             hi.append(RAW_MAX)
     calibrated = all(s.calibrated for s in cfg.servos.values()) and (g is None or g.calibrated)
-    return BoardSettings(names, ids, lo, hi, [speed] * len(ids), calibrated)
+    return BoardSettings(names, ids, lo, hi, [speed] * len(ids), torque, calibrated)
 
 
 def firmware_header(cfg: RobotConfig) -> str:
@@ -88,6 +91,8 @@ def firmware_header(cfg: RobotConfig) -> str:
     for i, name in enumerate(s.names):
         lines.append(f"  c.ids[{i}] = {s.ids[i]};  c.min_raw[{i}] = {s.min_raw[i]};  c.max_raw[{i}] = {s.max_raw[i]};"
                      f"  c.speed_raw[{i}] = {s.speed_raw[i]};  // {name}")
+        if s.torque_limit[i]:
+            lines.append(f"  c.torque_limit[{i}] = {s.torque_limit[i]};")
     lines += [
         f"  c.calibrated = {'true' if s.calibrated else 'false'};",
         f"  c.watchdog_ms = {s.watchdog_ms};",

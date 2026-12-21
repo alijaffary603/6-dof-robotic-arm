@@ -53,6 +53,7 @@ class GripperServoConfig:
     id: int
     open_raw: int | None = None
     closed_raw: int | None = None
+    max_torque: float = 0.4  # fraction of stall torque the servo may use: it stalls whenever it grips something
 
     @property
     def calibrated(self) -> bool:
@@ -393,8 +394,11 @@ def _gripper_servo(section: dict | None) -> GripperServoConfig | None:
     if not section or section.get("gripper") is None:
         return None
     g = section["gripper"]
+    max_torque = float(g.get("max_torque", GripperServoConfig.max_torque))
+    if not 0.0 < max_torque <= 1.0:
+        raise ValueError(f"servos.gripper.max_torque must be in (0, 1], not {max_torque}")
     return GripperServoConfig(id=int(g["id"]), open_raw=_optional_int(g.get("open")),
-                              closed_raw=_optional_int(g.get("closed")))
+                              closed_raw=_optional_int(g.get("closed")), max_torque=max_torque)
 
 
 def _servo(s) -> ServoConfig | None:

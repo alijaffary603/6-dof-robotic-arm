@@ -46,8 +46,23 @@ uint16_t loop_us_max = 0;
 
 const racp::BoardConfig& cfg() { return logic.config(); }
 
+// Write the servo's own torque cap and read it back. It lives in the servo's RAM, so it is gone after a servo power
+// cycle: this runs every time torque comes on.
+bool apply_torque_limit(uint8_t i) {
+  const uint16_t limit = cfg().torque_limit[i];
+  if (limit == 0) return true;
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    bus.writeWord(cfg().ids[i], SMS_STS_TORQUE_LIMIT_L, limit);
+    if (bus.readWord(cfg().ids[i], SMS_STS_TORQUE_LIMIT_L) == limit) return true;
+  }
+  return false;
+}
+
 void set_torque_all(bool on) {
-  for (uint8_t i = 0; i < cfg().count; ++i) bus.EnableTorque(cfg().ids[i], on ? 1 : 0);
+  for (uint8_t i = 0; i < cfg().count; ++i) {
+    const bool enable = on && apply_torque_limit(i);  // no confirmed cap: leave that servo limp
+    bus.EnableTorque(cfg().ids[i], enable ? 1 : 0);
+  }
   torque_applied = on;
 }
 

@@ -52,7 +52,7 @@ python scripts/import_arm_model.py --write # after re-exporting the CAD: update 
 
 python scripts/run_arm.py                  # control core + sim arm + simulated hand (keys: e s h r x a q, d then y)
 python scripts/run_arm.py --task handover --auto        # the whole handover: rack -> person -> home (sim)
-python scripts/run_arm.py --task keyboard --hand none   # drive the arm yourself (w/s a/d r/f, m, 1-5, +/-, o/c)
+python scripts/run_arm.py --task keyboard --hand none   # drive the arm yourself (q/a w/s e/d r/f t/g joints, z/x claw, m tool mode)
 python scripts/run_arm.py --arm fake       # the real-hardware code path against a simulated board
 python scripts/train_rl.py                 # train the hand-following policy: PPO on 8 parallel sims (pip install -e ".[rl]")
 python scripts/evaluate.py                 # reactive vs predictive vs learned on 100 held-out eval scenarios

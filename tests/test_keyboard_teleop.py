@@ -9,7 +9,7 @@ import pytest
 from robot_assistant.control import ControlCore, RobotEvent, RobotState
 from robot_assistant.hardware import SimArm
 from robot_assistant.safety import HumanObservation
-from robot_assistant.skills.teleop import JOINT_KEYS, MAX_LEAD, KeyboardTeleop
+from robot_assistant.skills.teleop import GRIP_SPEED, GRIP_STEP, JOINT_KEYS, MAX_LEAD, KeyboardTeleop
 
 DT = 0.02
 
@@ -107,15 +107,49 @@ def test_joint_keys_pair_up_opposite_ways_and_leave_capitals_to_the_runner(real_
         assert not teleop.handle_key(capital)
 
 
-def test_gripper_keys_open_and_close_it(real_cfg):
+def hold(rig, key, seconds):
+    """A held key: the terminal repeats it about 30 times a second."""
+    for _ in range(round(seconds / 0.04)):
+        rig.press(key)
+        rig.run(0.04)
+
+
+def test_gripper_keys_open_and_close_it_slowly_and_stop_on_release(real_cfg):
     rig = Rig(real_cfg).started()
-    rig.press("c")
+    hold(rig, "x", 5.0)
+    assert rig.log[-1][0].gripper == pytest.approx(0.0, abs=1e-6)
+    start = len(rig.log)
+    hold(rig, "z", 2.0)
+    let_go = rig.log[-1][0].gripper
+    assert let_go == pytest.approx(2.0 * GRIP_SPEED, abs=0.03)
     rig.run(1.0)
-    assert rig.log[-1][0].gripper == 0.0
-    closed = rig.arm.gripper_opening()
-    rig.press("o")
+    stopped = rig.log[-1][0].gripper
+    assert let_go < stopped <= let_go + GRIP_STEP + 1e-6
     rig.run(1.0)
-    assert rig.arm.gripper_opening() > closed + 0.5
+    assert rig.log[-1][0].gripper == stopped
+    commands = [out.gripper for out, _ in rig.log[start:]]
+    assert max(abs(np.diff(commands))) <= GRIP_SPEED * DT + 1e-6
+    hold(rig, "z", 0.2)
+    rig.press(" ")  # space stops the gripper too
+    at = rig.log[-1][0].gripper
+    rig.run(0.5)
+    assert rig.log[-1][0].gripper == at
+
+
+def test_the_gripper_stays_put_until_a_gripper_key_is_pressed(real_cfg):
+    """Starting must not make the claw jump open; nor may it act on an old key after a pause."""
+    rig = Rig(real_cfg).started()
+    rig.press("w")
+    rig.run(0.5)
+    assert all(out.gripper is None for out, _ in rig.log)
+    was = rig.arm.gripper_opening()
+    rig.press("x")
+    rig.run(0.02)
+    assert rig.log[-1][0].gripper == pytest.approx(was, abs=0.02)  # starts from where the claw is: no jump
+    rig.run(0.5, RobotEvent.HOLD)
+    rig.run(0.5, RobotEvent.RESUME)
+    assert rig.core.state == RobotState.ACTIVE
+    assert rig.log[-1][0].gripper is None
 
 
 def test_keys_do_nothing_until_the_task_is_started(real_cfg):
@@ -164,7 +198,7 @@ def test_resuming_after_a_hold_does_not_chase_an_old_target(real_cfg):
 def test_space_stops_and_unknown_keys_are_ignored(real_cfg):
     teleop = KeyboardTeleop(real_cfg.chain(), real_cfg.safety, real_cfg.joint_names)
     assert not teleop.handle_key("E")  # state keys are left to the runner
-    assert not teleop.handle_key("z")
+    assert not teleop.handle_key("k")
     assert teleop.handle_key(" ")
 
 

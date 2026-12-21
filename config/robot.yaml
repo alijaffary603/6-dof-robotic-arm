@@ -161,8 +161,10 @@ servos:
   elbow:       {id: 3, zero: 2048, direction: -1}
   wrist_pitch: {id: 4, zero: 2048, direction: -1}
   wrist_roll:  {id: 5, zero: 2048, direction: -1}
-  gripper: null              # gripper being redesigned: the board drives the 5 arm joints only. When it's back:
-                             # gripper: {id: 6, open: null, closed: null}   then calibrate it and re-flash.
+  # The claw. max_torque: fraction of stall torque it may squeeze with (the servo enforces it; a starting value).
+  # open is limited on purpose to 75 % of the travel measured by hand on 2026-12-21 (fully open read 2382).
+  # Calibrating the gripper again overwrites that limit.
+  gripper:     {id: 6, open: 2565, closed: 3114, max_torque: 0.4}
 
 serial:
   port: COM6

@@ -168,7 +168,10 @@ class Esp32Arm(ArmInterface):
         self._torque_wanted = on
 
     def command(self, q: np.ndarray, gripper: float | None = None) -> None:
-        if self.link.telemetry()["state"] != _core.board.FOLLOWING:
+        state = self.link.telemetry()["state"]
+        if state == _core.board.DISABLED:
+            self._gripper_raw = None  # limp: it may be moved by hand, so don't jump back to an old target later
+        if state != _core.board.FOLLOWING:
             return  # disabled or holding: the board would refuse it anyway
         q = self.chain.clamp(np.asarray(q, dtype=float))
         goals = [s.to_raw(qi) for s, qi in zip(self.joint_servos, q)]

@@ -2,7 +2,7 @@
 
 import dataclasses
 
-from robot_assistant.config import BusServoConfig, PROJECT_ROOT
+from robot_assistant.config import BusServoConfig, GripperServoConfig, PROJECT_ROOT
 from robot_assistant.hardware.board_config import board_settings, firmware_header
 
 
@@ -36,3 +36,13 @@ def test_config_hash_changes_with_any_limit(real_cfg):
     servos["yaw"] = BusServoConfig(id=1, zero_raw=2049, direction=1)
     b = board_settings(dataclasses.replace(real_cfg, servos=servos)).config_hash
     assert a != b
+
+
+def test_only_the_gripper_gets_a_torque_limit_and_the_board_must_have_the_same_one(real_cfg):
+    def settings(max_torque):
+        g = GripperServoConfig(id=6, open_raw=1400, closed_raw=2700, max_torque=max_torque)
+        return board_settings(dataclasses.replace(real_cfg, gripper_servo=g))
+
+    s = settings(0.4)
+    assert s.torque_limit == [0] * len(real_cfg.joint_names) + [400]
+    assert s.config_hash != settings(0.8).config_hash

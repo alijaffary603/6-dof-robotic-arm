@@ -75,3 +75,19 @@ Sources: [General Driver for Robots](https://www.waveshare.com/wiki/General_Driv
   corruption itself.
 - On Windows the C++ test suite needs `/D_USE_MATH_DEFINES` (`M_PI`), and `test_no_alloc` uses
   `posix_memalign`, so `cmake --preset debug` doesn't build here; `rac_tests` passes (98) in a separate build.
+
+## 2026-12-21: keyboard driving works; claw servo (ID 6) calibrated and driven
+
+- **The over-temperature stops are gone.** Four recorded keyboard drives (about 4 min active in total, the
+  longest 2 min 47 s) had no faults. The glitched readings still happen (up to 52 °C on servos at 20–32 °C,
+  9.8 V on an 11 V bus). In the longest drive each lasted a single sample, so the 5-in-a-row filter ignores
+  them. Their cause is still unknown.
+- **The claw is on:** `servos.gripper` is ID 6, closed 3114, open 2565. Its hand-measured full travel was
+  2382–3114 (64°); `open` is limited on purpose to 75 % of that, and the board enforces it.
+  `calibrate_servos.py --only gripper` recalibrates just the claw (and overwrites that limit).
+- **Claw torque is capped at 40 %** (`max_torque`, servo register 48), because it stalls whenever it grips
+  something. The board writes the cap and reads it back each time torque comes on, and leaves the claw limp
+  if that fails. 40 % is a starting value: grip force and holding temperature have not been measured.
+- Keyboard: hold z to open and x to close (about 16°/s at the servo). The claw stays put until a key is pressed.
+- Still to check: wrist roll read about 94° with the arm upright, so confirm its zero (jaws front/back, servo
+  box on the robot's right).

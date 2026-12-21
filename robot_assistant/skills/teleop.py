@@ -22,7 +22,7 @@ Tool (cartesian) mode: the tool moves in straight lines, in the robot's own fram
 
 Both modes:
     m        switch between joint mode and tool mode
-    o / c    open / close the gripper
+    z / x    open / close the gripper: hold to keep moving, let go to stop (lowercase: X is the runner's stop key)
     space    stop: forget the target, hold where the arm is
 
 Tool mode keeps the wrist roll it starts with (roll barely moves the tool, so the IK would otherwise let it
@@ -55,8 +55,11 @@ JOG = {"+": 1, "=": 1, "-": -1, "_": -1}
 # turns the base and roll counter-clockwise and leans the pitch joints forward.
 JOINT_KEYS = {"q": (0, 1), "a": (0, -1), "w": (1, -1), "s": (1, 1), "e": (2, -1), "d": (2, 1),
               "r": (3, -1), "f": (3, 1), "t": (4, 1), "g": (4, -1)}
+GRIP_STEP = 0.10  # of full travel: how far one press moves the gripper (and how far it coasts after a held key)
+GRIP_SPEED = 0.33  # of full travel per second (about 16 deg/s at the servo)
+GRIP_KEYS = {"z": 1, "x": -1}  # open, close
 DRIVE_KEYS = set(MOVES) | set(JOINT_KEYS)  # lowercase letters that move the arm in some mode
-KEYS = DRIVE_KEYS | set(JOG) | set("12345mocMOC ")
+KEYS = DRIVE_KEYS | set(JOG) | set("12345mMzx ")
 
 
 class KeyboardTeleop:
@@ -68,7 +71,9 @@ class KeyboardTeleop:
         self.ik_iterations = ik_iterations
         self.mode = mode
         self.joint = 0
-        self.gripper = 1.0
+        self.gripper: float | None = None  # stays where it is until z or x is pressed
+        self._grip_goal: float | None = None  # where the gripper is ramping to
+        self._grip_press = 0  # +1 / -1: a gripper key arrived since the last tick
         self._pos: np.ndarray | None = None  # cartesian target
         self._start: tuple[float, float, float] | None = None  # (position azimuth, axis azimuth, axis tilt)
         self._held: ArmChain = chain  # the arm with its wrist roll held, for tool mode's IK
@@ -85,13 +90,12 @@ class KeyboardTeleop:
         key = key if key in JOG else key.lower()
         if key == " ":
             self._forget()
+            self._grip_press, self._grip_goal = 0, self.gripper
         elif key == "m":
             self.mode = "joint" if self.mode == "cartesian" else "cartesian"
             self._forget()
-        elif key == "o":
-            self.gripper = 1.0
-        elif key == "c":
-            self.gripper = 0.0
+        elif key in GRIP_KEYS:
+            self._grip_press = GRIP_KEYS[key]
         elif key in "12345":
             if int(key) <= len(self.joint_names):
                 self.joint = int(key) - 1
@@ -136,7 +140,7 @@ class KeyboardTeleop:
         return np.array([np.cos(tilt) * np.cos(az), np.cos(tilt) * np.sin(az), np.sin(tilt)])
 
     def describe(self) -> str:
-        grip = "open" if self.gripper > 0.5 else "closed"
+        grip = "-" if self.gripper is None else f"{100 * self.gripper:.0f}% open"
         if self.mode == "joint":
             return f"joint mode: {self.joint + 1} {self.joint_names[self.joint]}, gripper {grip}"
         where = "-" if self._pos is None else "(" + ", ".join(f"{v:.2f}" for v in self._pos) + ")"
@@ -147,6 +151,10 @@ class KeyboardTeleop:
     def propose(self, q_ref: np.ndarray, human: HumanObservation | None, now: float, meas=None) -> Proposal:
         if self._last_now is None or now - self._last_now > RESYNC_AFTER:
             self._forget()  # first call, or we were paused/held: don't resume toward an old target
+            self.gripper = self._grip_goal = None  # and leave the gripper as it is (a held object stays held)
+            self._grip_press = 0
+            self._last_now = now
+        self._drive_gripper(now - self._last_now, None if meas is None else meas.gripper)
         self._last_now = now
         self._q_ref = np.asarray(q_ref, dtype=float).copy()
         self._ensure_targets()
@@ -163,6 +171,17 @@ class KeyboardTeleop:
         ik = solve_ik(self._held, self._pos, self._q_ref, target_axis=self._axis_for(self._pos),
                       max_iterations=self.ik_iterations)
         return Proposal(ik.q, self._pos.copy(), ik, self.gripper)
+
+    def _drive_gripper(self, dt: float, measured: float | None) -> None:
+        """Ramp the gripper slowly, starting from where it is, and never far ahead of the last key press."""
+        if self._grip_press:
+            if self.gripper is None:
+                self.gripper = 1.0 if measured is None else float(np.clip(measured, 0.0, 1.0))
+            self._grip_goal = float(np.clip(self.gripper + self._grip_press * GRIP_STEP, 0.0, 1.0))
+            self._grip_press = 0
+        if self.gripper is not None:
+            step = GRIP_SPEED * dt
+            self.gripper += float(np.clip(self._grip_goal - self.gripper, -step, step))
 
     def _inside_workspace(self, p: np.ndarray) -> np.ndarray:
         p = p.copy()

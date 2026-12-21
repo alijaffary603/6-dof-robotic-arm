@@ -1,6 +1,7 @@
 """Calibrate the bus servos: find each joint's zero and direction, and the gripper's open/closed.
 
     .venv/bin/python scripts/calibrate_servos.py            # guided calibration (torque OFF)
+    .venv/bin/python scripts/calibrate_servos.py --only gripper   # just these joints, keep the rest
     .venv/bin/python scripts/calibrate_servos.py --check    # live joint angles, to verify afterwards
     .venv/bin/python scripts/calibrate_servos.py --fake     # dry run against a simulated board
 
@@ -114,14 +115,20 @@ class Calibrator:
         closed = self.raw()[n]
         if abs(opened - closed) < MIN_MOVE:
             raise CalibrationError(f"gripper open ({opened}) and closed ({closed}) are too close: try again")
+        if abs(opened - closed) > MIDDLE:  # more than half a turn: the encoder wrapped 4095 -> 0 on the way
+            raise CalibrationError(f"gripper open ({opened}) and closed ({closed}): the servo passes its encoder's "
+                                   "wrap point in between. Re-center it (general_driver_setup) or refit its horn")
         self.say(f"      gripper: open {opened}, closed {closed}")
         return opened, closed
 
-    def run(self) -> tuple[dict[str, int], tuple[int, int] | None]:
+    def run(self, only: list[str] | None = None) -> tuple[dict[str, int], tuple[int, int] | None]:
+        """Calibrate everything, or `only` these (joint names and/or "gripper")."""
         self.connect()
         self.say("Torque is off: the arm is limp, support it while you move it. Zero pose: docs/media/zero_pose.png")
-        directions = {name: self.joint(i, name) for i, name in enumerate(self.cfg.joint_names)}
-        return directions, (self.gripper() if self.cfg.gripper_servo else None)
+        directions = {name: self.joint(i, name) for i, name in enumerate(self.cfg.joint_names)
+                      if only is None or name in only}
+        do_gripper = self.cfg.gripper_servo is not None and (only is None or "gripper" in only)
+        return directions, (self.gripper() if do_gripper else None)
 
 
 def write_calibration(path: Path, directions: dict[str, int], gripper: tuple[int, int] | None) -> None:
@@ -136,8 +143,8 @@ def write_calibration(path: Path, directions: dict[str, int], gripper: tuple[int
         path.write_text(text)
         return
     opened, closed = gripper
-    text, n = re.subn(r"^(\s+gripper:\s*\{id: \d+), open: [^,]+, closed: [^}]+\}",
-                      rf"\1, open: {opened}, closed: {closed}}}", text, flags=re.M)
+    text, n = re.subn(r"^(\s+gripper:\s*\{id: \d+), open: [^,]+, closed: [^,}]+",
+                      rf"\1, open: {opened}, closed: {closed}", text, flags=re.M)
     if n != 1:
         raise CalibrationError(f"couldn't find servos.gripper in {path}")
     path.write_text(text)
@@ -166,8 +173,12 @@ def main() -> None:
     ap.add_argument("--check", action="store_true", help="show live joint angles (after calibrating)")
     ap.add_argument("--fake", action="store_true", help="dry run against a simulated board (nothing is saved)")
     ap.add_argument("--port", help="serial port (default: serial.port in robot.yaml)")
+    ap.add_argument("--only", nargs="+", metavar="NAME", help="calibrate only these joints (and/or gripper)")
     args = ap.parse_args()
     cfg = load_config()
+    known = list(cfg.joint_names) + (["gripper"] if cfg.gripper_servo else [])
+    if unknown := set(args.only or []) - set(known):
+        sys.exit(f"--only: unknown {sorted(unknown)}; choose from {known}")
 
     board = None
     if args.fake:
@@ -185,7 +196,7 @@ def main() -> None:
         check(link, cfg)
         return
     try:
-        directions, gripper = Calibrator(link, cfg, ask=lambda msg: input(msg + " ")).run()
+        directions, gripper = Calibrator(link, cfg, ask=lambda msg: input(msg + " ")).run(args.only)
     except CalibrationError as e:
         sys.exit(f"calibration failed: {e}")
     if args.fake:

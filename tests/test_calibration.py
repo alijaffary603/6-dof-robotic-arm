@@ -106,20 +106,24 @@ def test_writing_the_calibration_keeps_robot_yaml_valid(tmp_path):
     path = tmp_path / "robot.yaml"
     shutil.copy(DEFAULT_CONFIG_PATH, path)
     # The CAD file path in robot.yaml is relative to the project root, which load_config resolves.
-    gripper_line = "  gripper:     {id: 6, open: null, closed: null}"
-    path.write_text(re.sub(r"^  gripper: null.*$", gripper_line, path.read_text(), flags=re.M))  # with a gripper
+    gripper_line = "  gripper:     {id: 6, open: null, closed: null, max_torque: 0.3}"
+    path.write_text(re.sub(r"^  gripper: +(null|\{).*$", gripper_line, path.read_text(), flags=re.M))
     cal.write_calibration(path, TRUE_DIRECTION, (1400, 2700))
     cfg = load_config(path)
     for name, d in TRUE_DIRECTION.items():
         assert cfg.servos[name].zero_raw == 2048
         assert cfg.servos[name].direction == d
     assert (cfg.gripper_servo.open_raw, cfg.gripper_servo.closed_raw) == (1400, 2700)
+    assert cfg.gripper_servo.max_torque == 0.3  # settings next to the calibration survive
     assert "# Bus servos, by joint" in path.read_text()  # comments survive
 
 
 def test_writing_the_calibration_without_a_gripper(tmp_path):
+    import re
+
     path = tmp_path / "robot.yaml"
-    shutil.copy(DEFAULT_CONFIG_PATH, path)  # the real file: gripper: null right now
+    shutil.copy(DEFAULT_CONFIG_PATH, path)
+    path.write_text(re.sub(r"^  gripper: +(null|\{).*$", "  gripper: null", path.read_text(), flags=re.M))
     cal.write_calibration(path, TRUE_DIRECTION, None)
     cfg = load_config(path)
     assert cfg.gripper_servo is None

@@ -8,16 +8,18 @@ constexpr uint32_t kHostBaud = 115200;
 
 inline racp::BoardConfig make_board_config() {
   racp::BoardConfig c;
-  c.count = 5;
+  c.count = 6;
   c.ids[0] = 1;  c.min_raw[0] = 0;  c.max_raw[0] = 4095;  c.speed_raw[0] = 1280;  // yaw
   c.ids[1] = 2;  c.min_raw[1] = 1047;  c.max_raw[1] = 2423;  c.speed_raw[1] = 1280;  // shoulder
   c.ids[2] = 3;  c.min_raw[2] = 1957;  c.max_raw[2] = 3755;  c.speed_raw[2] = 1280;  // elbow
   c.ids[3] = 4;  c.min_raw[3] = 1047;  c.max_raw[3] = 3049;  c.speed_raw[3] = 1280;  // wrist_pitch
   c.ids[4] = 5;  c.min_raw[4] = 0;  c.max_raw[4] = 4095;  c.speed_raw[4] = 1280;  // wrist_roll
+  c.ids[5] = 6;  c.min_raw[5] = 2565;  c.max_raw[5] = 3114;  c.speed_raw[5] = 1280;  // gripper
+  c.torque_limit[5] = 400;
   c.calibrated = true;
   c.watchdog_ms = 200;
   c.min_voltage_dv = 93;
   c.max_temperature_c = 70;
-  c.config_hash = 0xB49F;
+  c.config_hash = 0x4A75;
   return c;
 }
